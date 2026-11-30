@@ -1,0 +1,5800 @@
+===== package.json =====
+{
+  "name": "backend",
+  "version": "1.0.0",
+  "description": "Rest API para Sena Store",
+  "keywords": [
+    "node",
+    "express",
+    "multer",
+    "mongoose",
+    "bcrypt",
+    "jwt"
+  ],
+  "author": "Juan Carlos Jiménez Gutiérrez <jangojes.dev@gmail.com>",
+  "license": "ISC",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "node --env-file .env --watch src/index.js"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "cors": "^2.8.5",
+    "express": "^5.2.1",
+    "jsonwebtoken": "^9.0.3",
+    "mongoose": "^9.12.0"
+  }
+}
+
+===== .env.example =====
+PORT=
+URI_MONGO=
+JWT_SECRET=
+CORS_ORIGINS=http://localhost:3000,http://localhost:5173
+===== src/config/constant-roles.js =====
+export const ROLES = Object.freeze({
+  ADMIN: 'ADMINISTRADOR',
+  VETERINARIO: 'VETERINARIO',
+  RECEPCIONISTA: 'RECEPCIONISTA',
+  CONTADOR: 'CONTADOR',
+  CLIENTE: 'CLIENTE',
+});
+export const ROLES_LIST = Object.values(ROLES);
+export const ESTADOS_CITA = ['PROGRAMADA', 'CONFIRMADA', 'CANCELADA', 'ATENDIDA', 'NO_ASISTIO'];
+export const CATEGORIAS_PRODUCTO = ['MEDICAMENTO', 'ALIMENTO', 'ACCESORIO', 'INSUMO'];
+
+===== src/config/mongo.config.js =====
+// mongoose.createConnection('OCULTO
+// ODM: 
+import mongoose from "mongoose";
+
+const URI_MONGO = process.env.URI_MONGO || 'OCULTO
+
+// Sequelize (SQL) -> MySQL, PostgreSQL, MariaDB, SQLite, Microsoft SQL Server
+// Prisma (SQL, NoSQL) -> MySQL, PostgreSQL, MariaDB, SQLite, Microsoft SQL Server, MongoDB
+const conexion = async () => {
+    try {
+        await mongoose.connect(URI_MONGO);
+        console.log('Conectado a la base de datos MongoDB');
+    } catch (error) {
+        console.error('Error: al conectar a la base de datos:');
+    }
+
+}
+
+export default conexion;
+===== src/controllers/auth.controllers.js =====
+import { verifyPassword } from "../helpers/bcrypt.helpers.js";
+import { generateToken } from "../helpers/jwt.helpers.js";
+import { dbGetUserByEmail } from "../services/usuarios.services.js";
+
+const loginUser = async ( req, res ) => {
+    try {
+        const inputData = req.body;
+        const correo = inputData.correo || inputData.email;
+        const password = inputData.password || inputData.contraseña;
+
+        if ( ! correo ) {
+            return res.status(400).json({
+                msg: 'El correo electrónico es obligatorio (campo correo o email)'
+            });
+        }
+
+        if ( ! password ) {
+            return res.status(400).json({
+                msg: 'La contraseña es obligatoria (campo password)'
+            });
+        }
+
+        // Buscar usuario incluyendo passwordHash para validar
+        const userFound = await dbGetUserByEmail( correo, true );
+
+        if ( ! userFound ) {
+            return res.status(404).json({
+                msg: 'El usuario no existe o se encuentra inactivo. Por favor verifique sus credenciales'
+            });
+        }
+
+        // Verificar si la contraseña es válida
+        const hashToVerify = userFound.passwordHash || userFound.password;
+        const isValid = verifyPassword( password, hashToVerify );
+
+        if ( ! isValid ) {
+            return res.status(401).json({
+                msg: 'Contraseña o credenciales inválidas'
+            });
+        }
+
+        // Generar Payload para el Token JWT
+        const payload = {
+            _id: userFound._id,
+            nombres: userFound.nombres,
+            apellidos: userFound.apellidos,
+            correo: userFound.correo,
+            rol: userFound.rol,
+            activo: userFound.activo,
+            empleado: userFound.empleado,
+            cliente: userFound.cliente,
+            // Campos de compatibilidad hacia atrás:
+            name: `${userFound.nombres} ${userFound.apellidos}`.trim(),
+            email: userFound.correo,
+            role: userFound.rol,
+            status: userFound.activo
+        };
+
+        const token = generateToken( payload );
+
+        // Convertir a objeto y limpiar datos sensibles
+        const jsonObj = userFound.toObject();
+        delete jsonObj.passwordHash;
+        delete jsonObj.password;
+
+        res.json({
+            msg: 'Login de usuario exitoso',
+            token: token,
+            data: jsonObj
+        });
+    } 
+    catch (error) {
+        console.error( error );
+        res.status(500).json({
+            msg: 'No se pudo autenticar el usuario'
+        });
+    }
+}
+
+const verifyAuthenticate = ( req, res ) => {
+    try {
+        const userFound = req.userFound;
+
+        const newPayload = {
+            _id: userFound._id,
+            nombres: userFound.nombres,
+            apellidos: userFound.apellidos,
+            correo: userFound.correo,
+            rol: userFound.rol,
+            activo: userFound.activo,
+            empleado: userFound.empleado,
+            cliente: userFound.cliente,
+            name: `${userFound.nombres} ${userFound.apellidos}`.trim(),
+            email: userFound.correo,
+            role: userFound.rol,
+            status: userFound.activo
+        };
+
+        const newToken = generateToken( newPayload );
+
+        const jsObj = userFound.toObject();
+        delete jsObj.passwordHash;
+        delete jsObj.password;
+
+        res.json({
+            msg: 'Autenticidad del Token Verificada con éxito',
+            token: newToken,
+            data: jsObj
+        });
+    } catch (error) {
+        console.error( error );
+        res.status(500).json({
+            msg: 'No se pudo verificar la autenticidad de las credenciales'
+        });
+    }
+}
+
+export {
+    loginUser,
+    verifyAuthenticate
+}
+
+===== src/controllers/categorias.controllers.js =====
+import { dbCreateCategory, dbDeleteCategory, dbGetCategories, dbGetCategory, dbUpdateCategory } from "../services/categorias.services.js";
+
+const createCategory = async ( req, res ) => {
+    try {
+        // Extrae el ID del usuario encontrado por el Middleware de Autenticacion
+        const { _id } = req.userFound;
+
+        // Extrae los datos del cuerpo de la peticion
+        const inputData = req.body;
+        inputData.createdBy = _id;    // <--- Agrega el ID del usuario que registra la categoria 
+    
+        // Usar el servicio para registrar
+        const data = await dbCreateCategory( inputData );
+    
+        res.status(201).json({ msg: 'Registra categoria', data: data });
+    }
+    catch (error) {
+        console.error(error);
+
+        // Personaliza los mensajes de error definidos en el Modelo
+        if( error.name == 'ValidationError' ) {
+            const errors = {};
+
+            // Iterar los errores para extraer el nombre de la propiedad y el error especifico
+            for( const field in error.errors ) {
+                errors[field] = error.errors[field].message;
+            }
+
+            return res.status(400).json({ errors });   // Retorna un error especifico de campo
+        }
+
+        // Verificar si el error es por duplicidad de categoria
+        if( error.code == 11000 ) {
+            // console.log( '> 1 >>>>>>', error.keyValue );      // { name: 'Salud' }
+            // console.log( '> 2 >>>>>>', Object.keys( error.keyValue ) )
+            // console.log( '> 3 >>>>>>', Object.keys( error.keyValue )[0] );
+            const field = Object.keys(error.keyValue)[0];
+
+            // Mensaje de error que se envia al cliente
+            return res.status(400).json({
+                msg: `Error por duplicidad en el campo '${field}'`,
+                [field]: `El campo '${ field }' con el valor '${ error.keyValue[ field ]}'  , ya se encuentra registrado`
+            });
+        }
+
+        res.status(500).json({ msg: 'No se pudo registrar la categoria' });
+    }
+
+}
+
+const getCategories = async ( req, res ) => {
+    try {
+        const data = await dbGetCategories();
+    
+        res.json({
+            msg: 'Lista de Categorias',
+            data: data
+        });
+    } 
+    catch (error) {
+        console.error( error );
+
+        res.status(500).json({
+            msg: 'No ha podido obtener las categorias activas'
+        });
+    }
+
+}
+
+const deleteCategory = async ( req, res ) => {
+    try {
+        const id = req.params.id;
+    
+        const data = await dbDeleteCategory(id);
+    
+        res.json({
+            msg: 'Elimina una categoria',
+            data: data
+        });
+    } 
+    catch (error) {
+        console.error( error );
+
+        // Verificar formato del ID (ObjectId) en caso de que se envie un ID en el body
+        if( error.name === 'CastError' ) {
+            return res.status(400).json({
+                msg: 'Error en el formato del ID',
+                [error.path]: `El identificador ${ error.value } no tiene el formato valido que requiere MongoDB`
+            });
+        }
+        
+        res.status(500).json({
+            msg: 'No se ha podido eliminar la categoria'
+        })
+    }
+
+}
+
+const updateCategory = async ( req, res ) => {
+    try {
+        const id = req.params.id;
+        const inputData = req.body;
+    
+        const data = await dbUpdateCategory( id, inputData );   // <--- Suceptible de generar una Exception
+    
+        res.status(200).json({
+            msg: 'Categoria Actualizada',
+            data: data
+        });
+    }
+    catch( error ){
+        console.error( error );
+
+        // Verificar si el error es por duplicidad de categoria
+        if( error.code == 11000 ) {
+            // console.log( '> 1 >>>>>>', error.keyValue );      // { name: 'Salud' }
+            // console.log( '> 2 >>>>>>', Object.keys( error.keyValue ) )
+            // console.log( '> 3 >>>>>>', Object.keys( error.keyValue )[0] );
+            const field = Object.keys(error.keyValue)[0];
+
+            // Mensaje de error que se envia al cliente
+            return res.status(400).json({
+                msg: `Error por duplicidad en el campo '${field}'`,
+                [field]: `El campo '${ field }' con el valor '${ error.keyValue[ field ]}'  , ya se encuentra registrado`
+            });
+        }
+
+        // Verificar formato del ID (ObjectId) en caso de que se envie un ID en el body
+        if( error.name === 'CastError' ) {
+            return res.status(400).json({
+                msg: 'Error en el formato del ID',
+                [error.path]: `El identificador ${ error.value } no tiene el formato valido que requiere MongoDB`
+            });
+        }
+
+        // Personaliza los mensajes de error definidos en el Modelo
+        if( error.name == 'ValidationError' ) {
+            const errors = {};
+
+            // Iterar los errores para extraer el nombre de la propiedad y el error especifico
+            for( const field in error.errors ) {
+                errors[field] = error.errors[field].message;
+            }
+
+            return res.status(400).json({ errors });   // Retorna un error especifico de campo
+        }
+
+        res.status(500).json({
+            msg: 'No se ha podido actualizar la categoria'
+        });
+    }
+
+}
+
+const getCategory = async ( req, res ) => {
+    try {
+        const id = req.params.id;
+
+        const data = await dbGetCategory( id );
+
+        res.json({
+            msg: 'Obtiene una categoria',
+            data: data
+        });
+    } 
+    catch (error) {
+        console.error( error );
+
+        // Verificar formato del ID (ObjectId) en caso de que se envie un ID en el body
+        if( error.name === 'CastError' ) {
+            return res.status(400).json({
+                msg: 'Error en el formato del ID',
+                [error.path]: `El identificador ${ error.value } no tiene el formato valido que requiere MongoDB`
+            });
+        }
+
+        res.status(500).json({
+            msg: 'No se pudo obtener categoria por ID'
+        });
+    }
+}
+
+
+export {
+    createCategory,
+    getCategories,
+    deleteCategory,
+    updateCategory,
+    getCategory
+}
+===== src/controllers/citas.controllers.js =====
+import mongoose from 'mongoose';
+import { ESTADOS_CITA, ROLES } from '../config/constant-roles.js';
+import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+import {
+    dbActualizarCita,
+    dbCancelarCita,
+    dbCrearCita,
+    dbObtenerCitaPorId,
+    dbObtenerCitas
+} from '../services/citas.services.js';
+
+const crearErrorValidacion = (message) => {
+    const error = new Error(message);
+    error.status = 400;
+    error.code = 'VALIDATION_ERROR';
+    return error;
+};
+
+const validarObjetoBody = (body, camposPermitidos) => {
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        throw crearErrorValidacion('El body debe ser un objeto JSON');
+    }
+
+    const campoDesconocido = Object.keys(body).find((campo) => !camposPermitidos.includes(campo));
+    if (campoDesconocido) {
+        throw crearErrorValidacion(`El campo '${campoDesconocido}' no está permitido`);
+    }
+};
+
+const validarId = (id, nombre) => {
+    if (!mongoose.isValidObjectId(id)) {
+        throw crearErrorValidacion(`${nombre} no tiene un formato válido`);
+    }
+};
+
+const obtenerRol = (usuario) => usuario?.rol || usuario?.role;
+
+const construirRespuestaError = (error, res) => {
+    if (error.status) {
+        return res.status(error.status).json({
+            ok: false,
+            code: error.code || 'REQUEST_ERROR',
+            message: error.message
+        });
+    }
+
+    const erroresMongoose = handleMongooseError(error);
+    if (erroresMongoose) {
+        const message = Object.entries(erroresMongoose)
+            .map(([campo, detalle]) => `${campo}: ${detalle}`)
+            .join('; ');
+        return res.status(400).json({
+            ok: false,
+            code: error.name === 'CastError' ? 'INVALID_ID' : 'VALIDATION_ERROR',
+            message
+        });
+    }
+
+    console.error('Error en el módulo de citas:', error);
+    return res.status(500).json({
+        ok: false,
+        code: 'INTERNAL_ERROR',
+        message: 'No se pudo completar la operación de citas'
+    });
+};
+
+const procesarError = (error, res) => construirRespuestaError(error, res);
+
+export const crearCita = async (req, res) => {
+    try {
+        validarObjetoBody(req.body, [
+            'cliente', 'mascota', 'empleado', 'sede', 'servicio', 'fechaInicio', 'observaciones'
+        ]);
+        const esCliente = obtenerRol(req.userFound) === ROLES.CLIENTE;
+        const camposRequeridos = ['mascota', 'empleado', 'sede', 'servicio', 'fechaInicio'];
+        if (!esCliente) camposRequeridos.push('cliente');
+
+        for (const campo of camposRequeridos) {
+            if (req.body[campo] === undefined || req.body[campo] === '') {
+                throw crearErrorValidacion(`El campo '${campo}' es obligatorio`);
+            }
+        }
+
+        for (const campo of ['mascota', 'empleado', 'sede', 'servicio']) {
+            validarId(req.body[campo], campo);
+        }
+        if (!esCliente) validarId(req.body.cliente, 'cliente');
+        if (typeof req.body.fechaInicio !== 'string') {
+            throw crearErrorValidacion('fechaInicio debe ser una fecha en formato ISO');
+        }
+        if (req.body.observaciones !== undefined && typeof req.body.observaciones !== 'string') {
+            throw crearErrorValidacion('observaciones debe ser texto');
+        }
+
+        const cliente = esCliente
+            ? req.userFound.cliente?._id || req.userFound._id
+            : req.body.cliente;
+        const data = await dbCrearCita({
+            ...req.body,
+            cliente
+        }, req.userFound._id);
+        return res.status(201).json({ ok: true, data });
+    } catch (error) {
+        return procesarError(error, res);
+    }
+};
+
+export const obtenerCitas = async (req, res) => {
+    try {
+        const filtrosPermitidos = [
+            'estado', 'sede', 'empleado', 'mascota', 'desde', 'hasta', 'pagina', 'limite'
+        ];
+        const campoDesconocido = Object.keys(req.query)
+            .find((campo) => !filtrosPermitidos.includes(campo));
+        if (campoDesconocido) {
+            throw crearErrorValidacion(`El filtro '${campoDesconocido}' no está permitido`);
+        }
+
+        const { estado, sede, empleado, mascota, desde, hasta, pagina, limite } = req.query;
+        if (estado && !ESTADOS_CITA.includes(estado)) {
+            throw crearErrorValidacion('estado no es válido');
+        }
+        for (const [campo, valor] of Object.entries({ sede, empleado, mascota })) {
+            if (valor) validarId(valor, campo);
+        }
+        for (const [campo, valor] of Object.entries({ desde, hasta })) {
+            if (valor !== undefined && (typeof valor !== 'string' || !valor.trim())) {
+                throw crearErrorValidacion(`${campo} debe ser una fecha en formato ISO`);
+            }
+        }
+        for (const [campo, valor] of Object.entries({ pagina, limite })) {
+            if (valor !== undefined && !/^[1-9]\d*$/.test(valor)) {
+                throw crearErrorValidacion(`${campo} debe ser un entero positivo`);
+            }
+        }
+        if (limite !== undefined && Number(limite) > 100) {
+            throw crearErrorValidacion('limite no puede ser mayor que 100');
+        }                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          
+
+        const filtros = { estado, sede, empleado, mascota, desde, hasta };
+        const paginacion = { pagina, limite };
+        const data = await dbObtenerCitas(filtros, paginacion, req.userFound);
+        return res.status(200).json({ ok: true, data });
+    } catch (error) {
+        return procesarError(error, res);
+    }
+};
+
+export const obtenerCitaPorId = async (req, res) => {
+    try {
+        validarId(req.params.id, 'id');
+        const data = await dbObtenerCitaPorId(req.params.id, req.userFound);
+        return res.status(200).json({ ok: true, data });
+    } catch (error) {
+        return procesarError(error, res);
+    }
+};
+
+export const actualizarCita = async (req, res) => {
+    try {
+        validarId(req.params.id, 'id');
+        validarObjetoBody(req.body, [
+            'fechaInicio', 'mascota', 'empleado', 'sede', 'servicio', 'observaciones', 'motivo'
+        ]);
+        if (Object.keys(req.body).length === 0) {
+            throw crearErrorValidacion('Debe proporcionar al menos un campo para actualizar');
+        }
+
+        for (const campo of ['mascota', 'empleado', 'sede', 'servicio']) {
+            if (req.body[campo] !== undefined) validarId(req.body[campo], campo);
+        }
+        for (const campo of ['fechaInicio', 'observaciones', 'motivo']) {
+            if (req.body[campo] !== undefined && typeof req.body[campo] !== 'string') {
+                throw crearErrorValidacion(`${campo} debe ser texto`);
+            }
+        }
+
+        const data = await dbActualizarCita(req.params.id, req.body, req.userFound);
+        return res.status(200).json({ ok: true, data });
+    } catch (error) {
+        return procesarError(error, res);
+    }
+};
+
+export const cancelarCita = async (req, res) => {
+    try {
+        validarId(req.params.id, 'id');
+        validarObjetoBody(req.body, ['motivoCancelacion']);
+        if (typeof req.body.motivoCancelacion !== 'string' || !req.body.motivoCancelacion.trim()) {
+            throw crearErrorValidacion('motivoCancelacion es obligatorio');
+        }
+
+        const data = await dbCancelarCita(
+            req.params.id,
+            req.body.motivoCancelacion,
+            req.userFound
+        );
+        return res.status(200).json({ ok: true, data });
+    } catch (error) {
+        return procesarError(error, res);
+    }
+};
+
+===== src/controllers/clientes.controllers.js =====
+import {
+    dbCrearCliente,
+    dbObtenerClientes,
+    dbObtenerClientePorId,
+    dbActualizarCliente,
+    dbEliminarCliente
+} from '../services/clientes.services.js';
+import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+
+const crearCliente = async (req, res) => {
+    try {
+        const datos = req.body;
+        const data = await dbCrearCliente(datos);
+
+        res.status(201).json({
+            msg: 'Cliente registrado con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al crear cliente:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(400).json({ msg: error.message || 'No se pudo registrar el cliente' });
+    }
+};
+
+const obtenerClientes = async (req, res) => {
+    try {
+        const { pagina = 1, limite = 10, activo } = req.query;
+        const filtros = { activo };
+
+        const data = await dbObtenerClientes(pagina, limite, filtros);
+
+        res.json({
+            msg: 'Lista de clientes obtenida con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al obtener clientes:', error);
+        res.status(500).json({ msg: 'No se pudo obtener la lista de clientes' });
+    }
+};
+
+const obtenerClientePorId = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const data = await dbObtenerClientePorId(id);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Cliente no encontrado' });
+        }
+
+        res.json({
+            msg: 'Cliente obtenido con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al obtener cliente por ID:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(500).json({ msg: 'Error al consultar el cliente' });
+    }
+};
+
+const actualizarCliente = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const datos = req.body;
+
+        const data = await dbActualizarCliente(id, datos);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Cliente no encontrado para actualizar' });
+        }
+
+        res.json({
+            msg: 'Cliente actualizado con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al actualizar cliente:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(400).json({ msg: error.message || 'No se pudo actualizar el cliente' });
+    }
+};
+
+const eliminarCliente = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const data = await dbEliminarCliente(id);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Cliente no encontrado para eliminar' });
+        }
+
+        res.json({
+            msg: 'Cliente eliminado con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al eliminar cliente:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(500).json({ msg: 'Error al eliminar el cliente' });
+    }
+};
+
+export {
+    crearCliente,
+    obtenerClientes,
+    obtenerClientePorId,
+    actualizarCliente,
+    eliminarCliente
+};
+
+===== src/controllers/empleados.controllers.js =====
+import {
+    dbCrearEmpleado,
+    dbObtenerEmpleados,
+    dbObtenerEmpleadoPorId,
+    dbActualizarEmpleado,
+    dbEliminarEmpleado,
+    dbObtenerVeterinariosActivos
+} from '../services/empleados.services.js';
+import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+
+const crearEmpleado = async (req, res) => {
+    try {
+        const datos = req.body;
+        const data = await dbCrearEmpleado(datos);
+
+        res.status(201).json({
+            msg: 'Empleado registrado con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al crear empleado:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(400).json({ msg: error.message || 'No se pudo registrar el empleado' });
+    }
+};
+
+const obtenerEmpleados = async (req, res) => {
+    try {
+        const { pagina = 1, limite = 10, rol, activo, sede, servicio } = req.query;
+        const filtros = { rol, activo, sede, servicio };
+
+        const data = await dbObtenerEmpleados(pagina, limite, filtros);
+
+        res.json({
+            msg: 'Lista de empleados obtenida con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al obtener empleados:', error);
+        res.status(500).json({ msg: 'No se pudo obtener la lista de empleados' });
+    }
+};
+
+const obtenerVeterinariosActivos = async (req, res) => {
+    try {
+        const empleados = await dbObtenerVeterinariosActivos();
+        const veterinarios = empleados
+            .filter((empleado) => empleado.usuario?.activo)
+            .map((empleado) => ({
+                _id: empleado._id,
+                nombre: `${empleado.usuario.nombres} ${empleado.usuario.apellidos}`.trim(),
+                cargo: empleado.cargo
+            }));
+
+        res.json({ ok: true, data: { veterinarios } });
+    } catch (error) {
+        console.error('Error al obtener veterinarios activos:', error);
+        res.status(500).json({ ok: false, msg: 'No se pudo obtener la lista de veterinarios' });
+    }
+};
+
+const obtenerEmpleadoPorId = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const data = await dbObtenerEmpleadoPorId(id);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Empleado no encontrado' });
+        }
+
+        res.json({
+            msg: 'Empleado obtenido con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al obtener empleado por ID:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(500).json({ msg: 'Error al consultar el empleado' });
+    }
+};
+
+const actualizarEmpleado = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const datos = req.body;
+
+        const data = await dbActualizarEmpleado(id, datos);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Empleado no encontrado para actualizar' });
+        }
+
+        res.json({
+            msg: 'Empleado actualizado con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al actualizar empleado:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(400).json({ msg: error.message || 'No se pudo actualizar el empleado' });
+    }
+};
+
+const eliminarEmpleado = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const data = await dbEliminarEmpleado(id);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Empleado no encontrado para eliminar' });
+        }
+
+        res.json({
+            msg: 'Empleado eliminado con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al eliminar empleado:', error);
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+        res.status(500).json({ msg: 'Error al eliminar el empleado' });
+    }
+};
+
+export {
+    crearEmpleado,
+    obtenerEmpleados,
+    obtenerVeterinariosActivos,
+    obtenerEmpleadoPorId,
+    actualizarEmpleado,
+    eliminarEmpleado
+};
+
+===== src/controllers/mascotas.controllers.js =====
+import { dbCrearMascota, dbObtenerMascotas, dbObtenerMascotaPorId, dbActualizarMascota, dbEliminarMascota } from '../services/mascotas.services.js';
+import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+import { ROLES } from '../config/constant-roles.js';
+
+
+const crearMascota = async (req, res) => {
+    try {
+        const datos = { ...req.body };
+
+        // Si es cliente, la mascota debe pertenecerle a él
+        if (req.userFound.rol === ROLES.CLIENTE) {
+            if (!req.userFound.cliente) {
+                return res.status(403).json({
+                    msg: 'El usuario no tiene un perfil de cliente asociado'
+                });
+            }
+
+            datos.cliente = req.userFound.cliente._id;
+        }
+
+        const data = await dbCrearMascota(datos);
+
+        res.status(201).json({
+            msg: 'Mascota registrada con éxito',
+            data
+        });
+
+    } catch (error) {
+        console.error('Error al crear mascota:', error);
+
+        const validationErrors = handleMongooseError(error);
+
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(400).json({
+            msg: error.message || 'No se pudo registrar la mascota'
+        });
+    }
+};
+
+
+
+const obtenerMascotas = async (req, res) => {
+    try {
+        const { pagina = 1, limite = 10, activa, especie, cliente } = req.query;
+
+        const filtros = { activa, especie, cliente };
+
+        // El cliente solamente puede consultar sus propias mascotas
+        if (req.userFound.rol === ROLES.CLIENTE) {
+            if (!req.userFound.cliente) {
+                return res.status(403).json({
+                    msg: 'El usuario no tiene un perfil de cliente asociado'
+                });
+            }
+
+            filtros.cliente = req.userFound.cliente._id;
+        }
+
+        const data = await dbObtenerMascotas(pagina, limite, filtros);
+
+        res.json({
+            msg: 'Lista de mascotas obtenida con éxito',
+            data
+        });
+
+    } catch (error) {
+        console.error('Error al obtener mascotas:', error);
+
+        res.status(500).json({
+            msg: 'No se pudo obtener la lista de mascotas'
+        });
+    }
+};
+
+
+
+const obtenerMascotaPorId = async (req, res) => {
+    try {
+        const { id } = req.params;
+
+        const data = await dbObtenerMascotaPorId(id);
+
+        if (!data) {
+            return res.status(404).json({
+                msg: 'Mascota no encontrada'
+            });
+        }
+
+        // Comprobar que el cliente sea propietario de la mascota
+        if (req.userFound.rol === ROLES.CLIENTE) {
+            const clienteId = req.userFound.cliente?._id;
+
+            if (!clienteId || String(data.cliente?._id) !== String(clienteId)) {
+                return res.status(404).json({
+                    msg: 'Mascota no encontrada'
+                });
+            }
+        }
+
+        res.json({
+            msg: 'Mascota obtenida con éxito',
+            data
+        });
+
+    } catch (error) {
+        console.error('Error al obtener mascota por ID:', error);
+
+        const validationErrors = handleMongooseError(error);
+
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(500).json({
+            msg: 'Error al consultar la mascota'
+        });
+    }
+};
+
+
+
+const actualizarMascota = async (req, res) => {
+    try {
+        const { id } = req.params;
+        const datos = { ...req.body };
+
+        // Primero verificamos que la mascota exista
+        const mascota = await dbObtenerMascotaPorId(id);
+
+        if (!mascota) {
+            return res.status(404).json({
+                msg: 'Mascota no encontrada para actualizar'
+            });
+        }
+
+        // Un cliente solamente puede modificar sus propias mascotas
+        if (req.userFound.rol === ROLES.CLIENTE) {
+            const clienteId = req.userFound.cliente?._id;
+
+            if (!clienteId || String(mascota.cliente?._id) !== String(clienteId)) {
+                return res.status(404).json({
+                    msg: 'Mascota no encontrada para actualizar'
+                });
+            }
+        }
+
+        // No permitimos cambiar el propietario desde esta operación
+        delete datos.cliente;
+
+        const data = await dbActualizarMascota(id, datos);
+
+        res.json({
+            msg: 'Mascota actualizada con éxito',
+            data
+        });
+
+    } catch (error) {
+        console.error('Error al actualizar mascota:', error);
+
+        const validationErrors = handleMongooseError(error);
+
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(400).json({
+            msg: error.message || 'No se pudo actualizar la mascota'
+        });
+    }
+};
+
+
+const eliminarMascota = async (req, res) => {
+    try {
+        const id = req.params.id;
+        const data = await dbEliminarMascota(id);
+
+        res.json({
+            msg: 'Eliminar mascota',
+            data: data
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        res.json({
+            msg: 'No se pudo eliminar la mascota'
+        });
+        
+    }
+}
+
+
+export {
+    crearMascota,
+    obtenerMascotas,
+    obtenerMascotaPorId,
+    actualizarMascota,
+    eliminarMascota
+};
+
+===== src/controllers/productos.controllers.js =====
+import { dbCreateProduct, dbDeleteProduct, dbGetProducts, dbGetProduct, dbUpdateProduct } from "../services/productos.services.js";
+
+const createProduct = async ( req, res ) => {
+    try {
+        // Extrae el ID del usuario (En 2 pasos)
+        const userFound = req.userFound;   // <-- Extrae todos los datos del usuario que se encontraban en el payload del Token
+        const id = userFound._id           // <-- Obtiene solo el _id del usuario encontrado
+
+        // Extrae los datos del cuerpo de la peticion
+        const inputData = req.body;
+        inputData.createdBy = id;
+    
+        // Usar el servicio para registrar
+        const data = await dbCreateProduct( inputData );
+    
+        res.json({ msg: 'Registra producto', data: data });
+    }
+    catch (error) {
+        console.error(error);
+
+        if( error.name == 'ValidationError' ) {
+            const errors = {};
+
+            // Iterar los errores para extraer el nombre de la propiedad y el error especifico
+            for( const field in error.errors ) {
+                errors[field] = error.errors[field].message;
+            }
+
+            res.json({ errors });   // Retorna un error especifico de campo
+        }
+
+        // Error Generico
+        res.json({ msg: 'No se pudo registrar el producto' });
+
+    }
+}
+
+const getProducts = async ( req, res ) => {
+    try {
+        const data = await dbGetProducts();
+    
+        res.json({
+            msg: 'Lista de Productos',
+            data: data
+        });
+    } 
+    catch (error) {
+        console.error( error );
+
+        res.json({
+            msg: 'No se ha podido obtener los productos'
+        });
+    }
+}
+
+const deleteProduct = async ( req, res ) => {
+    try {
+        const id = req.params.id;
+    
+        const data = await dbDeleteProduct(id);
+    
+        res.json({
+            msg: 'Elimina un producto',
+            data: data
+        });
+    } 
+    catch (error) {
+        console.error( error );
+        
+        res.json({
+            msg: 'No se ha podido eliminar el producto'
+        });
+    }
+}
+
+const updateProduct = async ( req, res ) => {
+    try {
+        const id = req.params.id;
+        const inputData = req.body;
+    
+        const data = await dbUpdateProduct( id, inputData );   // <--- Suceptible de generar una Exception
+    
+        res.json({
+            msg: 'Producto Actualizado',
+            data: data
+        });
+    }
+    catch( error ){
+        console.error( error );
+
+        res.json({
+            msg: 'No se ha podido actualizar el producto'
+        });
+    }
+}
+
+const getProduct = async ( req, res ) => {
+    const id = req.params.id;
+
+    try {
+        const data = await dbGetProduct( id );
+
+        res.json({
+            msg: 'Obtiene un producto',
+            data: data
+        });
+    } 
+    catch (error) {
+        console.error( error );
+
+        // Verificar formato del ID (ObjectId) en caso de que se envie un ID en el body
+        if( error.name === 'CastError' ) {
+            return res.status(400).json({
+                msg: 'Error en el formato del ID',
+                [error.path]: `El identificador ${ error.value } no tiene el formato valido que requiere MongoDB`
+            });
+        }
+
+        res.status(500).json({
+            msg: 'No se pudo obtener producto por ID'
+        });
+    }
+}
+
+
+export {
+    createProduct,
+    getProducts,
+    deleteProduct,
+    updateProduct,
+    getProduct
+}
+===== src/controllers/sedes.controllers.js =====
+import {
+    dbCrearSede,
+    dbObtenerSedes,
+    dbObtenerSedePorId,
+    dbActualizarSede,
+    dbEliminarSede
+} from '../services/sedes.services.js';
+import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+
+const crearSede = async (req, res) => {
+    try {
+        const datos = {
+            ...req.body,
+            creadoPor: req.userFound._id
+        };
+        const data = await dbCrearSede(datos);
+
+        res.status(201).json({
+            msg: 'Sede registrada con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al crear sede:', error);
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo registrar la sede' });
+    }
+};
+
+const obtenerSedes = async (req, res) => {
+    try {
+        const { pagina = 1, limite = 10, activa = 'true', ciudad, busqueda } = req.query;
+        const data = await dbObtenerSedes(pagina, limite, { activa, ciudad, busqueda });
+
+        res.json({
+            msg: 'Lista de sedes obtenida con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al obtener sedes:', error);
+        res.status(500).json({ msg: 'No se pudo obtener la lista de sedes' });
+    }
+};
+
+const obtenerSedePorId = async (req, res) => {
+    try {
+        const data = await dbObtenerSedePorId(req.params.id);
+
+        if (!data) return res.status(404).json({ msg: 'Sede no encontrada' });
+
+        res.json({
+            msg: 'Sede obtenida con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al obtener sede:', error);
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo obtener la sede' });
+    }
+};
+
+const actualizarSede = async (req, res) => {
+    try {
+        const data = await dbActualizarSede(req.params.id, req.body);
+
+        if (!data) return res.status(404).json({ msg: 'Sede no encontrada para actualizar' });
+
+        res.json({
+            msg: 'Sede actualizada con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al actualizar sede:', error);
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo actualizar la sede' });
+    }
+};
+
+const eliminarSede = async (req, res) => {
+    try {
+        const data = await dbEliminarSede(req.params.id);
+
+        if (!data) return res.status(404).json({ msg: 'Sede no encontrada para eliminar' });
+
+        res.json({
+            msg: 'Sede desactivada con éxito',
+            data
+        });
+    } catch (error) {
+        console.error('Error al eliminar sede:', error);
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo desactivar la sede' });
+    }
+};
+
+export {
+    crearSede,
+    obtenerSedes,
+    obtenerSedePorId,
+    actualizarSede,
+    eliminarSede
+};
+
+===== src/controllers/servicios.controllers.js =====
+import { dbCrearServicio, dbObtenerServicios, dbEliminarServicio, dbActualizarServicio, dbObtenerServicio } from '../services/servicios.services.js'
+import handleMongooseError from '../helpers/handle-mongoose-error.helper.js'
+
+const crearServicio = async (req, res) => {
+    try {
+        const usuarioEncontrado = req.userFound;
+        const id = usuarioEncontrado._id
+        
+        const datosDeEntrada = req.body;
+        datosDeEntrada.creadoPor = id;
+
+        const data = await dbCrearServicio(datosDeEntrada);
+
+        res.status(201).json({ msg: 'Servicio registrado con éxito', data });
+    } catch (error) {
+        console.error(error);
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo registrar el servicio' });
+    }
+}
+
+const obtenerServicios = async (req, res) => {
+    try {
+
+        // Paso 1: Extraer los query parameters de la URL
+        // Ejemplos:
+        //   - /api/users?status=true   (usuarios activos)
+        //   - /api/users?status=false  (usuarios inactivos)
+        //   - /api/users?status=all    (todos los usuarios)
+        //   - /api/users?page=1&limit=10&status=all
+        const { pagina = 1, limite = 10, estado = 'todos' } = req.query;
+       
+        // Paso 2: Invocar el servicio de consulta enviando paginación y filtro de estado
+
+        const data = await dbObtenerServicios(pagina, limite, estado);
+
+        res.json({
+            msg: 'Lista de servicios obtenida con éxito',
+            data: data
+        });
+        
+    } catch (error) {
+        console.error(error);
+
+        res.status(500).json({
+            msg:'No se pudo obtener los servicios'
+        });
+        
+    }
+} 
+
+const eliminarServicio = async (req, res) => {
+    try {
+        const id = req.params.id;
+        const data = await dbEliminarServicio(id);
+
+        if (!data) return res.status(404).json({ msg: 'Servicio no encontrado para eliminar' });
+
+        res.json({
+            msg: 'Servicio eliminado con éxito',
+            data: data
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo eliminar el servicio' });
+        
+    }
+}
+
+const actualizarServicio = async (req, res) => {
+    try {
+        const id = req.params.id;
+        const datosDeEntrada = req.body;
+
+        const data = await dbActualizarServicio( id, datosDeEntrada );
+
+        if (!data) return res.status(404).json({ msg: 'Servicio no encontrado para actualizar' });
+
+        res.json({
+            msg: 'Servicio actualizado con éxito',
+            data: data
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo actualizar el servicio' });
+    }
+}
+
+const obtenerServicio = async (req, res) => {
+    try {
+        const id = req.params.id
+        const data = await dbObtenerServicio( id );
+
+        if (!data) return res.status(404).json({ msg: 'Servicio no encontrado' });
+
+        res.json({
+            msg: 'Servicio obtenido con éxito',
+            data: data
+        });
+
+    } catch (error) {
+        console.error(error);
+
+        const mongooseError = handleMongooseError(error);
+        if (mongooseError) return res.status(400).json(mongooseError);
+        res.status(500).json({ msg: 'No se pudo obtener el servicio por ID' });
+    }
+}
+
+export {
+    crearServicio, 
+    obtenerServicios,
+    eliminarServicio,
+    actualizarServicio,
+    obtenerServicio
+}
+===== src/controllers/usuarios.controllers.js =====
+import { dbCreateUser, dbDeleteUser, dbGetUsers, dbGetUser, dbUpdateUser } from "../services/usuarios.services.js";
+import handleMongooseError from "../helpers/handle-mongoose-error.helper.js";
+import { generatePassword } from "../helpers/bcrypt.helpers.js";
+import { ROLES } from "../config/constant-roles.js";
+
+const createUser = async (req, res) => {
+    try {
+        const inputData = req.body;
+
+        // Normalización de campos para compatibilidad con el nuevo modelo Usuario:
+        // 1. Nombres y apellidos
+        if (!inputData.nombres && inputData.name) {
+            inputData.nombres = inputData.name;
+        }
+        if (!inputData.apellidos) {
+            inputData.apellidos = inputData.apellido || ' ';
+        }
+
+        // 2. Correo electrónico
+        if (!inputData.correo && inputData.email) {
+            inputData.correo = inputData.email;
+        }
+
+        // 3. Contraseña: se encripta y se guarda en passwordHash
+        const plainPassword = inputData.password || inputData.passwordHash;
+        if (plainPassword) {
+            inputData.passwordHash = generatePassword(plainPassword);
+            delete inputData.password;
+        }
+
+        // 4. Rol
+        if (!inputData.rol && inputData.role) {
+            const roleMap = {
+                'ADMIN': ROLES.ADMIN,
+                'ADMINISTRADOR': ROLES.ADMIN,
+                'VETERINARIO': ROLES.VETERINARIO,
+                'RECEPCIONISTA': ROLES.RECEPCIONISTA,
+                'CUSTOMER': ROLES.CLIENTE,
+                'CLIENTE': ROLES.CLIENTE
+            };
+            inputData.rol = roleMap[inputData.role] || inputData.role;
+        }
+
+        // Si no viene rol especificado, por defecto CLIENTE
+        if (!inputData.rol) {
+            inputData.rol = ROLES.CLIENTE;
+        }
+
+        // 5. Estado / Activo
+        if (inputData.status !== undefined && inputData.activo === undefined) {
+            inputData.activo = inputData.status;
+            delete inputData.status;
+        }
+
+        // Usar el servicio para registrar (orquesta en cascada el Usuario y su perfil)
+        const data = await dbCreateUser(inputData);
+
+        const userObj = data.toObject ? data.toObject() : { ...data };
+        delete userObj.passwordHash;
+
+        res.status(201).json({ msg: 'Usuario registrado con éxito', data: userObj });
+    }
+    catch (error) {
+        console.error('Error al registrar usuario:', error);
+
+        // Verifica si la excepción proviene de una validación de Mongoose
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(400).json({ msg: error.message || 'No se pudo registrar el usuario' });
+    }
+}
+
+// Controlador para listar usuarios con paginación y filtro de status/activo
+const getUsers = async (req, res) => {
+    try {
+        const { page = 1, limit = 10, status = 'true', rol = 'all' } = req.query;
+
+        const data = await dbGetUsers(page, limit, status, rol);
+
+        res.json({
+            msg: 'Lista de Usuarios',
+            data: data
+        });
+    }
+    catch (error) {
+        console.error(error);
+        res.status(500).json({
+            msg: 'No ha podido obtener los usuarios'
+        });
+    }
+}
+
+const deleteUser = async (req, res) => {
+    try {
+        const id = req.params.id;
+
+        const data = await dbDeleteUser(id);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Usuario no encontrado' });
+        }
+
+        res.json({
+            msg: 'Usuario y perfil asociado eliminados con éxito en cascada',
+            data: data
+        });
+    }
+    catch (error) {
+        console.error(error);
+
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(500).json({
+            msg: 'No se ha podido eliminar el usuario'
+        });
+    }
+}
+
+const updateUser = async (req, res) => {
+    try {
+        const id = req.params.id;
+        const inputData = req.body;
+
+        // Si se actualiza la contraseña, encriptar
+        if (inputData.password) {
+            inputData.passwordHash = generatePassword(inputData.password);
+            delete inputData.password;
+        }
+        if (inputData.email && !inputData.correo) {
+            inputData.correo = inputData.email;
+            delete inputData.email;
+        }
+        if (inputData.name && !inputData.nombres) {
+            inputData.nombres = inputData.name;
+            delete inputData.name;
+        }
+        if (inputData.apellido && !inputData.apellidos) {
+            inputData.apellidos = inputData.apellido;
+            delete inputData.apellido;
+        }
+        if (inputData.role && !inputData.rol) {
+            inputData.rol = inputData.role;
+            delete inputData.role;
+        }
+        if (inputData.status !== undefined && inputData.activo === undefined) {
+            inputData.activo = inputData.status;
+            delete inputData.status;
+        }
+
+        // Usar el servicio para actualizar (orquesta Usuario y perfil Cliente/Empleado)
+        const data = await dbUpdateUser(id, inputData);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Usuario no encontrado' });
+        }
+
+        const userObj = data.toObject ? data.toObject() : { ...data };
+        delete userObj.passwordHash;
+
+        res.json({
+            msg: 'Usuario y perfil sincronizados y actualizados con éxito',
+            data: userObj
+        });
+    }
+    catch (error) {
+        console.error(error);
+
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(500).json({
+            msg: 'No se ha podido actualizar el usuario'
+        });
+    }
+}
+
+const getUser = async (req, res) => {
+    try {
+        const id = req.params.id;
+
+        const data = await dbGetUser(id);
+
+        if (!data) {
+            return res.status(404).json({ msg: 'Usuario no encontrado' });
+        }
+
+        const userObj = data.toObject ? data.toObject() : { ...data };
+        delete userObj.passwordHash;
+
+        res.json({
+            msg: 'Obtiene un usuario',
+            data: userObj
+        });
+    }
+    catch (error) {
+        console.error(error);
+
+        const validationErrors = handleMongooseError(error);
+        if (validationErrors) {
+            return res.status(400).json(validationErrors);
+        }
+
+        res.status(500).json({
+            msg: 'No se pudo obtener usuario por ID'
+        });
+    }
+}
+
+export {
+    createUser,
+    getUsers,
+    deleteUser,
+    updateUser,
+    getUser
+}
+
+===== src/helpers/bcrypt.helpers.js =====
+import bcrypt from 'bcrypt';
+
+const generatePassword = ( originalPassword ) => {
+    // Generar un cadena aleatoria N veces
+    const salt = bcrypt.genSaltSync( 9 ); 
+
+    // Mezclando y encriptado el salt con contrasenia original
+    const hashPassword = bcrypt.hashSync(
+        originalPassword,   // 123456789
+        salt                // Cadena aleatoria
+    );     
+
+    return hashPassword;
+}
+
+const verifyPassword = ( originalPassword, hashPassword ) => {
+    return bcrypt.compareSync( 
+        originalPassword,   // 123456789
+        hashPassword        // contrasenia encriptada que viene de la base de datos
+    );
+}
+
+
+export {
+    generatePassword,
+    verifyPassword
+}
+===== src/helpers/handle-mongoose-error.helper.js =====
+/**
+ * Helper para formatear y estructurar las excepciones arrojadas por Mongoose
+ * Transforma los errores en un objeto plano donde:
+ *   - Llave: Nombre de la propiedad que falló la validación
+ *   - Valor: Mensaje de error configurado en el Schema de Mongoose
+ * 
+ * Es una función genérica y reutilizable para cualquier modelo o entidad de la aplicación.
+ * 
+ * @param {Error} error - Objeto de excepción capturado en el bloque catch del controlador
+ * @returns {Object|null} Objeto { [propiedad]: mensajeDeError } o null si no es un error reconocido de Mongoose
+ */
+const handleMongooseError = ( error ) => {
+    // 1. Error de validación de Schema (required, minlength, maxlength, match, enum, etc.)
+    if ( error.name === 'ValidationError' ) {
+        const errors = {};
+
+        // error.errors contiene un objeto por cada propiedad que no cumplió las reglas del Schema
+        for ( const field in error.errors ) {
+            // Asigna como llave el nombre del campo y como valor el mensaje de error definido
+            errors[field] = error.errors[field].message;
+        }
+
+        return errors;
+    }
+
+    // 2. Error de clave única duplicada en MongoDB (código 11000, ej: email o name ya existente)
+    if ( error.code === 11000 ) {
+        const field = Object.keys( error.keyValue )[0];
+        return {
+            [field]: `El ${field} '${error.keyValue[field]}' ya se encuentra registrado`
+        };
+    }
+
+    // 3. Error de CastError (cuando se pasa un ID que no cumple el formato ObjectId de Mongo)
+    if ( error.name === 'CastError' ) {
+        return {
+            [error.path]: `El identificador '${error.value}' no tiene un formato válido de MongoDB`
+        };
+    }
+
+    return null;
+};
+
+export default handleMongooseError;
+
+===== src/helpers/jwt.helpers.js =====
+import jwt from 'jsonwebtoken';
+
+const JWT_SECRET = process.env.JWT_SECRET || 'ZoloMascotas_Super_Secret_Key_2026';
+
+const generateToken = ( payload ) => {
+    try {
+        return jwt.sign( 
+            payload,  // Carga Util: Datos que el BackEnd quiere compartir con el FrontEnd que envia a traves del token  
+            JWT_SECRET,     // Cadena Secreta (se mezcla con el payload para proteger los datos)
+            { expiresIn: '1h' }         // Tiempo de Expiracion del token
+        );
+    } 
+    catch (error) {
+        console.error( error );
+
+        return null;
+    }
+
+}
+
+const validateToken = ( token ) => {
+    try {
+        // Si es valido devuelve el payload, si no devuelve null
+        const payload = jwt.verify( 
+            token,                      // Token valido enviado por el usuario
+            JWT_SECRET      // Cadena Secreta que se mezclo con el payload
+        );
+    
+        console.log( 'payload (validateToken): ', payload );    // Debbuging
+    
+        return payload;
+    } 
+    catch (error) {
+        console.error( error );
+
+        return null;
+    }
+
+}
+
+
+export { 
+    generateToken,
+    validateToken
+}
+===== src/helpers/user-orchestrator.helper.js =====
+import Usuario from '../models/auth/usuario.model.js';
+import Cliente from '../models/auth/cliente.model.js';
+import Empleado from '../models/auth/empleado.model.js';
+import '../models/sede.model.js';
+import '../models/servicio.model.js';
+import { ROLES } from '../config/constant-roles.js';
+import { generatePassword } from './bcrypt.helpers.js';
+
+/**
+ * Orquestador para la creación de usuarios con perfiles en cascada.
+ * Garantiza que todo usuario creado tenga su correspondiente documento
+ * en 'clientes' o 'empleados' y maneja rollback en caso de fallo.
+ *
+ * @param {Object} inputData - Datos unificados del usuario y su perfil
+ * @returns {Promise<Object>} Documento de Usuario poblado con su perfil
+ */
+export const orquestarCreacionUsuario = async (inputData) => {
+    // 1. Determinar rol efectivo
+    const rol = inputData.rol || ROLES.CLIENTE;
+
+    // 2. Extraer datos correspondientes al modelo Usuario
+    const datosUsuario = {
+        nombres: inputData.nombres,
+        apellidos: inputData.apellidos,
+        tipoDocumento: inputData.tipoDocumento || 'CC',
+        documento: inputData.documento,
+        correo: inputData.correo,
+        telefono: inputData.telefono,
+        passwordHash: inputData.passwordHash,
+        rol: rol,
+        activo: inputData.activo !== undefined ? inputData.activo : true
+    };
+
+    // 3. Crear el documento base de Usuario
+    const nuevoUsuario = await Usuario.create(datosUsuario);
+
+    try {
+        // 4. Cascada según el rol
+        if (rol === ROLES.CLIENTE) {
+            // Datos específicos del perfil Cliente
+            const datosCliente = {
+                usuario: nuevoUsuario._id,
+                direccion: inputData.direccion || 'Dirección no especificada',
+                consentimientoDatos: inputData.consentimientoDatos !== undefined ? inputData.consentimientoDatos : true,
+                contactoEmergencia: inputData.contactoEmergencia || {},
+                observaciones: inputData.observaciones || '',
+                activo: nuevoUsuario.activo
+            };
+
+            const nuevoCliente = await Cliente.create(datosCliente);
+
+            // Enlazar bidireccionalmente
+            await Usuario.findByIdAndUpdate(nuevoUsuario._id, { cliente: nuevoCliente._id });
+
+        } else if ([ROLES.ADMIN, ROLES.VETERINARIO, ROLES.RECEPCIONISTA].includes(rol)) {
+            // Asegurar que el array de roles contenga el rol asignado
+            const rolesEmpleado = Array.isArray(inputData.roles) && inputData.roles.length > 0 
+                ? inputData.roles 
+                : [rol];
+
+            // Datos específicos del perfil Empleado
+            const datosEmpleado = {
+                usuario: nuevoUsuario._id,
+                roles: rolesEmpleado,
+                fechaContratacion: inputData.fechaContratacion || Date.now(),
+                cargo: inputData.cargo || (rol === ROLES.VETERINARIO ? 'Médico Veterinario' : rol === ROLES.RECEPCIONISTA ? 'Recepcionista' : 'Administrador'),
+                sedes: inputData.sedes || [],
+                servicios: inputData.servicios || [],
+                tarjetaProfesional: inputData.tarjetaProfesional,
+                especialidades: inputData.especialidades || [],
+                turno: inputData.turno || 'ROTATIVO',
+                cajaAsignada: inputData.cajaAsignada,
+                nivelAcceso: inputData.nivelAcceso || 'TOTAL',
+                activo: nuevoUsuario.activo
+            };
+
+            const nuevoEmpleado = await Empleado.create(datosEmpleado);
+
+            // Enlazar bidireccionalmente
+            await Usuario.findByIdAndUpdate(nuevoUsuario._id, { empleado: nuevoEmpleado._id });
+        }
+
+        // 5. Retornar el usuario con su perfil poblado
+        return await Usuario.findById(nuevoUsuario._id)
+            .populate('cliente')
+            .populate({
+                path: 'empleado',
+                populate: ['sedes', 'servicios']
+            });
+
+    } catch (error) {
+        // ROLLBACK: Si la creación del perfil falló, eliminamos el usuario huérfano
+        await Usuario.findByIdAndDelete(nuevoUsuario._id);
+        throw error;
+    }
+};
+
+/**
+ * Orquestador para la actualización de usuarios y sus perfiles en cascada.
+ * Actualiza los datos personales en 'usuarios' y propaga automáticamente
+ * las modificaciones hacia 'clientes' o 'empleados'.
+ *
+ * @param {string} id - ID del Usuario a actualizar
+ * @param {Object} datosActualizar - Datos a actualizar
+ * @returns {Promise<Object|null>} Documento de Usuario actualizado y poblado
+ */
+export const orquestarActualizacionUsuario = async (id, datosActualizar) => {
+    const usuarioActual = await Usuario.findById(id);
+    if (!usuarioActual) return null;
+
+    // 1. Extraer campos correspondientes al modelo Usuario
+    const camposUsuario = {};
+    const camposValidosUsuario = [
+        'nombres', 'apellidos', 'tipoDocumento', 'documento',
+        'correo', 'telefono', 'rol', 'activo'
+    ];
+
+    for (const campo of camposValidosUsuario) {
+        if (datosActualizar[campo] !== undefined) {
+            camposUsuario[campo] = datosActualizar[campo];
+        }
+    }
+
+    // Si viene password en texto plano, encriptarlo
+    if (datosActualizar.password) {
+        camposUsuario.passwordHash = generatePassword(datosActualizar.password);
+    } else if (datosActualizar.passwordHash) {
+        camposUsuario.passwordHash = datosActualizar.passwordHash;
+    }
+
+    // 2. Actualizar Usuario si hay campos que le correspondan
+    if (Object.keys(camposUsuario).length > 0) {
+        await Usuario.findByIdAndUpdate(id, camposUsuario, { runValidators: true });
+    }
+
+    // 3. Sincronizar en cascada hacia el perfil Cliente si existe
+    if (usuarioActual.cliente) {
+        const camposCliente = {};
+        const camposValidosCliente = ['direccion', 'consentimientoDatos', 'contactoEmergencia', 'observaciones', 'activo'];
+        for (const campo of camposValidosCliente) {
+            if (datosActualizar[campo] !== undefined) {
+                camposCliente[campo] = datosActualizar[campo];
+            }
+        }
+        if (Object.keys(camposCliente).length > 0) {
+            await Cliente.findByIdAndUpdate(usuarioActual.cliente, camposCliente, { runValidators: true });
+        }
+    }
+
+    // 4. Sincronizar en cascada hacia el perfil Empleado si existe
+    if (usuarioActual.empleado) {
+        const camposEmpleado = {};
+        const camposValidosEmpleado = [
+            'roles', 'cargo', 'fechaContratacion', 'sedes',
+            'tarjetaProfesional', 'especialidades', 'servicios',
+            'turno', 'cajaAsignada', 'nivelAcceso', 'activo'
+        ];
+        for (const campo of camposValidosEmpleado) {
+            if (datosActualizar[campo] !== undefined) {
+                camposEmpleado[campo] = datosActualizar[campo];
+            }
+        }
+        if (Object.keys(camposEmpleado).length > 0) {
+            await Empleado.findByIdAndUpdate(usuarioActual.empleado, camposEmpleado, { runValidators: true });
+        }
+    }
+
+    // 5. Retornar el usuario actualizado con todos sus perfiles poblados
+    return await Usuario.findById(id)
+        .populate('cliente')
+        .populate({
+            path: 'empleado',
+            populate: ['sedes', 'servicios']
+        });
+};
+
+/**
+ * Orquestador para la eliminación en cascada limpia de un usuario y sus perfiles asociados.
+ *
+ * @param {string} id - ID del Usuario a eliminar
+ * @returns {Promise<Object|null>} Documento de Usuario eliminado
+ */
+export const orquestarEliminacionUsuario = async (id) => {
+    const usuario = await Usuario.findById(id);
+    if (!usuario) return null;
+
+    // Eliminar perfil de cliente en cascada si existe
+    if (usuario.cliente) {
+        await Cliente.findByIdAndDelete(usuario.cliente);
+    }
+
+    // Eliminar perfil de empleado en cascada si existe
+    if (usuario.empleado) {
+        await Empleado.findByIdAndDelete(usuario.empleado);
+    }
+
+    // Eliminar documento principal de Usuario
+    return await Usuario.findByIdAndDelete(id);
+};
+
+/**
+ * Resuelve un perfil de Cliente a partir de su ID o del ID del Usuario asociado.
+ * Permite que los endpoints de Mascota y Cita acepten indistintamente clienteId o usuarioId.
+ *
+ * @param {string|mongoose.Types.ObjectId} identificador - ID de Cliente o de Usuario
+ * @returns {Promise<Object>} Documento de Cliente
+ */
+export const resolverPerfilCliente = async (identificador) => {
+    if (!identificador) {
+        throw new Error('Debe proporcionar un identificador de cliente o usuario');
+    }
+
+    // 1. Intentar buscar directamente como ID de Cliente
+    let cliente = await Cliente.findById(identificador).populate('usuario');
+    if (cliente) return cliente;
+
+    // 2. Si no es ID de Cliente, intentar buscar como ID de Usuario
+    const usuario = await Usuario.findById(identificador);
+    if (usuario && usuario.cliente) {
+        cliente = await Cliente.findById(usuario.cliente).populate('usuario');
+        if (cliente) return cliente;
+    }
+
+    throw new Error(`No se encontró un perfil de cliente válido para el ID: ${identificador}`);
+};
+
+/**
+ * Resuelve un perfil de Empleado con rol de VETERINARIO a partir de su ID o del ID del Usuario asociado.
+ * Valida que el empleado tenga asignado el rol VETERINARIO para asignaciones clínicas.
+ *
+ * @param {string|mongoose.Types.ObjectId} identificador - ID de Empleado o de Usuario
+ * @returns {Promise<Object>} Documento de Empleado
+ */
+export const resolverPerfilVeterinario = async (identificador) => {
+    if (!identificador) {
+        throw new Error('Debe proporcionar un identificador de veterinario o usuario');
+    }
+
+    // 1. Intentar buscar directamente como ID de Empleado
+    let empleado = await Empleado.findById(identificador).populate(['usuario', 'sedes', 'servicios']);
+    if (empleado) {
+        const esVeterinario = empleado.roles && empleado.roles.includes(ROLES.VETERINARIO);
+        if (!esVeterinario) {
+            throw new Error(`El empleado con ID ${identificador} no cuenta con el rol de VETERINARIO`);
+        }
+        return empleado;
+    }
+
+    // 2. Intentar buscar como ID de Usuario
+    const usuario = await Usuario.findById(identificador);
+    if (usuario && usuario.empleado) {
+        empleado = await Empleado.findById(usuario.empleado).populate(['usuario', 'sedes', 'servicios']);
+        if (empleado) {
+            const esVeterinario = empleado.roles && empleado.roles.includes(ROLES.VETERINARIO);
+            if (!esVeterinario) {
+                throw new Error(`El usuario ${usuario.correo} no cuenta con un perfil de empleado con rol de VETERINARIO`);
+            }
+            return empleado;
+        }
+    }
+
+    throw new Error(`No se encontró un perfil de veterinario para el ID: ${identificador}`);
+};
+
+===== src/index.js =====
+// const express = require('express');   // CommonJS
+import express from 'express';           // ESModule
+import cors from 'cors';
+
+import conexion from './config/mongo.config.js';  // Conexion a la base de datos
+
+import usuariosRuta from './routes/usuarios.routes.js';
+import empleadosRuta from './routes/empleados.routes.js';
+import clientesRuta from './routes/clientes.routes.js';
+
+import categoriasRuta from './routes/categorias.routes.js';
+import productosRuta from './routes/productos.routes.js';
+import serviciosRuta from './routes/servicios.routes.js';
+import mascotasRuta from './routes/mascota.routes.js';
+
+import authRoute from './routes/auth.routes.js';
+import sedesRuta from './routes/sedes.routes.js';
+
+import citasRuta from './routes/citas.routes.js';
+
+const port = process.env.PORT || 3001;
+
+const app = express();      // Instancia de Express
+
+conexion();     // Ejecuta la conexion a la base de datos
+
+const allowedOrigins = ( process.env.CORS_ORIGINS || 'http://localhost:3000,http://localhost:5173,http://127.0.0.1:3000,http://127.0.0.1:5173' )
+    .split(',')
+    .map( origin => origin.trim() )
+    .filter(Boolean);
+
+app.use(cors({
+    origin(origin, callback) {
+        if (!origin || allowedOrigins.includes(origin)) {
+            return callback(null, true);
+        }
+        return callback(null, false);
+    },
+    methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'X-Token', 'Authorization']
+}));
+
+// Habilita a la aplicacion para interpretar JSON
+app.use( express.json() );
+
+// Definiendo 1 endpoint (ruta de entrada)
+app.get('/health', (req, res) => {
+    res.json({ msg: 'Servidor de ZoloMascotas Funcionando!' });
+});
+
+// Enlazar todas las rutas de la aplicacion
+app.use( '/api/usuarios', usuariosRuta );
+app.use( '/api/empleados', empleadosRuta );
+app.use( '/api/clientes', clientesRuta );
+
+app.use( '/api/categorias', categoriasRuta );
+app.use( '/api/productos', productosRuta );
+app.use( '/api/servicios', serviciosRuta );
+app.use( '/api/mascotas', mascotasRuta)
+app.use( '/api/auth', authRoute );
+app.use( '/api/sedes', sedesRuta );
+
+app.use( '/api/citas', citasRuta );
+
+// Iniciar el servidor
+app.listen(port, () => {
+    console.log(`Servidor corriendo en http://localhost:${port}`);
+});
+
+===== src/middlewares/authenticate.middleware.js =====
+import { validateToken } from "../helpers/jwt.helpers.js";
+import { dbGetUserByEmail } from "../services/usuarios.services.js";
+
+const authMiddleware = async ( req, res, next ) => {
+    try {
+        // Paso 1: Obtener el Token de la cabecera
+        const token = req.header( 'X-Token' );
+
+        if( ! token ) {
+            return res.status( 401 ).json({
+                msg: 'Cadena de token vacía. Debe proporcionar la cabecera X-Token'
+            });
+        }
+
+        // Divide la cadena en partes usando el punto como referencia
+        const tokenParts = token.split( '.' );
+        if( tokenParts.length !== 3 ) {
+            return res.status( 401 ).json({
+                msg: 'Formato del token no es válido'
+            });
+        }
+
+        // Verificar la autenticidad del token
+        const payload = validateToken(token);
+        if( ! payload ) {
+            return res.status( 401 ).json({
+                msg: 'Token inválido o expirado'
+            });
+        }
+
+        // Paso 3: Verificar que el usuario exista en la base de datos y esté activo
+        const correo = payload.correo || payload.email;
+        const userFound = await dbGetUserByEmail( correo );
+
+        if( ! userFound ) {
+            return res.status( 401 ).json({
+                msg: 'El usuario se encuentra deshabilitado o no está registrado'
+            });
+        }
+
+        req.userFound = userFound;
+        next();
+    } catch (error) {
+        console.error('Error en authMiddleware:', error);
+        return res.status(500).json({ msg: 'Error interno en autenticación' });
+    }
+}
+
+export {
+    authMiddleware
+}
+
+===== src/middlewares/authorization.middleware.js =====
+import { ROLES } from '../config/constant-roles.js';
+
+// allowedRoles: Roles permitidos, ej. [ROLES.ADMIN] o ['ADMINISTRADOR', 'ADMIN']
+const authorizationMiddleware = ( allowedRoles ) => {
+    return ( req, res, next ) => {
+        // Extraer el rol del usuario autenticado
+        const userRole = req.userFound?.rol || req.userFound?.role;
+
+        if ( ! userRole ) {
+            return res.status(403).json({ msg: 'Error: El usuario autenticado no tiene rol definido' });
+        }
+
+        // Mapeo flexible para normalizar roles tradicionales e internos
+        const roleSynonyms = {
+            'ADMIN': [ROLES.ADMIN, 'ADMIN', 'ADMINISTRADOR'],
+            'ADMINISTRADOR': [ROLES.ADMIN, 'ADMIN', 'ADMINISTRADOR'],
+            'VETERINARIO': [ROLES.VETERINARIO, 'VETERINARIO'],
+            'RECEPCIONISTA': [ROLES.RECEPCIONISTA, 'RECEPCIONISTA'],
+            'CLIENTE': [ROLES.CLIENTE, 'CLIENTE', 'CUSTOMER'],
+            'CUSTOMER': [ROLES.CLIENTE, 'CLIENTE', 'CUSTOMER']
+        };
+
+        const isAuthorized = allowedRoles.some(allowed => {
+            const synonyms = roleSynonyms[allowed] || [allowed];
+            return synonyms.includes(userRole);
+        });
+
+        if ( ! isAuthorized ) {
+            return res.status(403).json({
+                msg: `Error: el rol ${ userRole } no está autorizado para realizar esta acción`
+            });
+        }
+
+        next();
+    }
+}
+
+export {
+    authorizationMiddleware
+}
+
+===== src/middlewares/without-role.middleware.js =====
+import { ROLES } from '../config/constant-roles.js';
+
+const withoutRoleMiddleware = (req, res, next) => {
+    // Al registrarse públicamente, se elimina cualquier intento de asignar rol administrativo
+    delete req.body.role;
+    delete req.body.rol;
+    
+    // Se asigna el rol CLIENTE por defecto
+    req.body.rol = ROLES.CLIENTE;
+
+    next();
+}
+
+export default withoutRoleMiddleware;
+
+===== src/models/auth/cliente.model.js =====
+import mongoose from 'mongoose';
+
+const clienteSchema = new mongoose.Schema({
+  // Enlace obligatorio con la cuenta de usuario general
+  usuario: { 
+    type: mongoose.Schema.Types.ObjectId, 
+    ref: 'Usuario', 
+    required: [true, 'El ID de usuario es obligatorio'], 
+    unique: true 
+  },
+  
+  // Datos específicos del Cliente (Propietario de mascotas)
+  direccion: { 
+    type: String, 
+    required: [true, 'La dirección es obligatoria para el cliente'], 
+    trim: true 
+  },
+  consentimientoDatos: { 
+    type: Boolean, 
+    default: false,
+    required: [true, 'El consentimiento de tratamiento de datos (Habeas Data) es obligatorio'] 
+  },
+  contactoEmergencia: {
+    nombre: { type: String, trim: true },
+    telefono: { type: String, trim: true }
+  },
+  observaciones: { 
+    type: String, 
+    trim: true 
+  },
+  activo: { 
+    type: Boolean, 
+    default: true 
+  },
+}, { timestamps: true, collection: 'clientes' });
+
+export default mongoose.model('Cliente', clienteSchema);
+
+
+===== src/models/auth/empleado.model.js =====
+import mongoose from 'mongoose';
+import { ROLES } from '../../config/constant-roles.js';
+
+const empleadoSchema = new mongoose.Schema({
+  // Enlace obligatorio con la cuenta de usuario general
+  usuario: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Usuario',
+    required: [true, 'El ID de usuario es obligatorio'],
+    unique: true
+  },
+
+  // Roles específicos que puede desempeñar el empleado en el sistema
+  roles: {
+    type: [{
+      type: String,
+      enum: [ROLES.ADMIN, ROLES.VETERINARIO, ROLES.RECEPCIONISTA, ROLES.CONTADOR]
+    }],
+    validate: [(v) => v && v.length > 0, 'Debe especificar al menos un rol de empleado']
+  },
+
+  // --- Datos laborales generales del empleado ---
+  fechaContratacion: {
+    type: Date,
+    default: Date.now
+  },
+  cargo: {
+    type: String,
+    trim: true
+  },
+  sedes: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Sede'
+  }],
+
+  // --- Datos específicos para VETERINARIO ---
+  tarjetaProfesional: {
+    type: String,
+    trim: true,
+    required: [
+      function () { return this.roles && this.roles.includes(ROLES.VETERINARIO); },
+      'La tarjeta profesional es obligatoria para el rol de Veterinario'
+    ]
+  },
+  especialidades: [{
+    type: String,
+    trim: true
+  }],
+  servicios: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Servicio'
+  }],
+
+  // --- Datos específicos para RECEPCIONISTA ---
+  turno: {
+    type: String,
+    enum: ['MAÑANA', 'TARDE', 'NOCHE', 'ROTATIVO'],
+    default: 'ROTATIVO'
+  },
+  cajaAsignada: {
+    type: String,
+    trim: true
+  },
+
+  // --- Datos específicos para ADMINISTRADOR ---
+  nivelAcceso: {
+    type: String,
+    enum: ['TOTAL', 'SUPERVISOR'],
+    default: 'TOTAL'
+  },
+
+  // Estado del empleado (inactivar, no borrar)
+  activo: {
+    type: Boolean,
+    default: true,
+    index: true
+  },
+}, { timestamps: true, collection: 'empleados' });
+
+export default mongoose.model('Empleado', empleadoSchema);
+
+
+===== src/models/auth/usuario.model.js =====
+import mongoose from 'mongoose';
+import { ROLES_LIST } from '../../config/constant-roles.js';
+
+const usuarioSchema = new mongoose.Schema({
+  // Datos generales compartidos por todo usuario
+  nombres: { 
+    type: String, 
+    required: [true, 'Los nombres son obligatorios'], 
+    trim: true 
+  },
+  apellidos: { 
+    type: String, 
+    required: [true, 'Los apellidos son obligatorios'], 
+    trim: true 
+  },
+  tipoDocumento: { 
+    type: String, 
+    enum: ['CC', 'CE', 'PA', 'RFC', 'INE'], 
+    default: 'CC' 
+  },
+  documento: { 
+    type: String, 
+    required: [true, 'El documento es obligatorio'], 
+    unique: true, 
+    trim: true 
+  },
+  correo: { 
+    type: String, 
+    required: [true, 'El correo electrónico es obligatorio'], 
+    unique: true, 
+    lowercase: true, 
+    trim: true,
+    match: [/^\S+@\S+\.\S+$/, 'Correo inválido'] 
+  },
+  telefono: { 
+    type: String, 
+    required: [true, 'El teléfono es obligatorio'], 
+    trim: true 
+  },
+
+  // Credenciales y Seguridad
+  passwordHash: { 
+    type: String, 
+    required: [true, 'La contraseña es obligatoria'], 
+    select: false 
+  },
+  rol: { 
+    type: String, 
+    enum: ROLES_LIST, 
+    required: [true, 'El rol es obligatorio'], 
+    index: true 
+  },
+  
+  // Referencias a perfiles específicos según el rol
+  empleado: { 
+    type: mongoose.Schema.Types.ObjectId, 
+    ref: 'Empleado', 
+    default: null 
+  },
+  cliente: { 
+    type: mongoose.Schema.Types.ObjectId, 
+    ref: 'Cliente', 
+    default: null 
+  },
+
+  // Estado y Auditoría
+  activo: { 
+    type: Boolean, 
+    default: true 
+  },
+  intentosFallidos: { 
+    type: Number, 
+    default: 0, 
+    min: 0 
+  },
+  bloqueadoHasta: { 
+    type: Date, 
+    default: null 
+  },
+  ultimoLogin: { 
+    type: Date, 
+    default: null 
+  },
+}, { timestamps: true, collection: 'usuarios' });
+
+export default mongoose.model('Usuario', usuarioSchema);
+
+
+===== src/models/categoria.model.js =====
+import { Schema, model } from 'mongoose';
+
+const categoriaSchema = new Schema(
+  {
+    nombre: { type: String, required: true, unique: true, trim: true, maxlength: 60 },
+  },
+  { timestamps: true }
+);
+
+export default model('Categoria', categoriaSchema);
+===== src/models/cita.model.js =====
+import mongoose from 'mongoose';
+import { ESTADOS_CITA } from '../config/constant-roles.js';
+
+const cambioSchema = new mongoose.Schema({
+    fecha: { type: Date, default: Date.now },
+    usuario: { type: mongoose.Schema.Types.ObjectId, ref: 'Usuario', required: true },
+    campo: String,
+    valorAnterior: mongoose.Schema.Types.Mixed,
+    valorNuevo: mongoose.Schema.Types.Mixed,
+    motivo: String,
+}, { _id: false });
+
+const citaSchema = new mongoose.Schema({
+    cliente: { type: mongoose.Schema.Types.ObjectId, ref: 'Cliente', required: true, index: true },
+    mascota: { type: mongoose.Schema.Types.ObjectId, ref: 'Mascota', required: true, index: true },
+    servicio: { type: mongoose.Schema.Types.ObjectId, ref: 'Servicio', required: true },
+    empleado: { type: mongoose.Schema.Types.ObjectId, ref: 'Empleado', required: true }, // Veterinario asignado
+    sede: { type: mongoose.Schema.Types.ObjectId, ref: 'Sede', required: true },
+    fechaInicio: { type: Date, required: true },
+    fechaFin: { type: Date, required: true },
+    estado: { type: String, enum: ESTADOS_CITA, default: 'PROGRAMADA', index: true },
+    observaciones: { type: String, trim: true },
+    motivoCancelacion: { type: String, trim: true },
+    canceladaEn: Date,
+    creadaPor: { type: mongoose.Schema.Types.ObjectId, ref: 'Usuario', required: true },
+    historialCambios: [cambioSchema],
+}, { timestamps: true, collection: 'citas' });
+
+citaSchema.index({ empleado: 1, fechaInicio: 1, fechaFin: 1 });
+export default mongoose.model('Cita', citaSchema);
+===== src/models/mascota.model.js =====
+import mongoose from 'mongoose';
+
+const mascotaSchema = new mongoose.Schema({
+    cliente: { type: mongoose.Schema.Types.ObjectId, ref: 'Cliente', required: true, index: true },
+    nombre: { type: String, required: [true, 'El nombre de la mascota es obligatorio'], trim: true },
+    especie: {
+        type: String,
+        enum: ['PERRO', 'GATO', 'AVE', 'ROEDOR', 'REPTIL', 'OTRO'],
+        required: [true, 'La especie es obligatoria']
+    },
+    raza: { type: String, trim: true },
+    sexo: { type: String, enum: ['MACHO', 'HEMBRA', 'DESCONOCIDO'], default: 'DESCONOCIDO' },
+    fechaNacimiento: { type: Date },
+    pesoKg: { type: Number, min: 0 },
+    manejoEspecial: {
+        nivel: { type: String, enum: ['NORMAL', 'AGRESIVA', 'TEMEROSA', 'ESPECIAL'], default: 'NORMAL' },
+        observaciones: { type: String, trim: true },
+    },
+    activa: { type: Boolean, default: true },
+}, { timestamps: true, collection: 'mascotas' });
+
+export default mongoose.model('Mascota', mascotaSchema);
+===== src/models/producto.model.js =====
+import { Schema, model } from 'mongoose';
+
+const entero = { validator: Number.isInteger, message: '{PATH} debe ser un entero' };
+
+const productoSchema = new Schema(
+  {
+    codigo: { type: String, required: true, unique: true, trim: true, uppercase: true, maxlength: 30 },
+    nombre: { type: String, required: true, trim: true, maxlength: 120 },
+    unidad: { type: String, required: true, trim: true, maxlength: 30 },
+    stockActual: { type: Number, default: 0, min: 0, validate: entero },
+    stockMinimo: { type: Number, default: 0, min: 0, validate: entero },
+    precioVenta: { type: Number, default: 0, min: 0 },
+    estado: { type: String, enum: ['Activo', 'Inactivo'], default: 'Activo' },
+    categoria: { type: Schema.Types.ObjectId, ref: 'Categoria', required: true, index: true },
+  },
+  { timestamps: true, toJSON: { virtuals: true }, toObject: { virtuals: true } }
+);
+
+// Útil para alertas de inventario
+productoSchema.virtual('bajoStock').get(function () {
+  return this.stockActual <= this.stockMinimo;
+});
+
+export default model('Producto', productoSchema);
+
+===== src/models/sede.model.js =====
+import mongoose from 'mongoose';
+
+const sedeSchema = new mongoose.Schema({
+  nombre: {
+    type: String,
+    required: [true, 'El nombre de la sede es obligatorio'],
+    unique: true,
+    trim: true,
+    minlength: [2, 'El nombre debe tener al menos 2 caracteres'],
+    maxlength: [80, 'El nombre no puede exceder los 80 caracteres']
+  },
+  ciudad: {
+    type: String,
+    required: [true, 'La ciudad o municipio de la sede es obligatorio'],
+    trim: true
+  },
+  direccion: {
+    type: String,
+    required: [true, 'La dirección de la sede es obligatoria'],
+    trim: true,
+    minlength: [5, 'La dirección debe tener al menos 5 caracteres']
+  },
+  telefono: {
+    type: String,
+    trim: true,
+    match: [/^[0-9+\-\s()]{7,20}$/, 'El teléfono no tiene un formato válido']
+  },
+  correo: {
+    type: String,
+    trim: true,
+    lowercase: true,
+    match: [/^[^\s@]+@[^\s@]+\.[^\s@]+$/, 'Correo de contacto inválido']
+  },
+  horarioAtencion: {
+    type: String,
+    trim: true,
+    default: 'Lunes a Sábado: 8:00 AM - 6:00 PM'
+  },
+  activa: {
+    type: Boolean,
+    default: true
+  },
+  creadoPor: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Usuario',
+    required: true
+  }
+}, { timestamps: true, collection: 'sedes' });
+
+sedeSchema.index({ ciudad: 1, activa: 1 });
+
+export default mongoose.model('Sede', sedeSchema);
+
+
+===== src/models/servicio.model.js =====
+import { Schema, model } from 'mongoose';
+
+const servicioSchema = new Schema(
+  {
+    nombre: { 
+      type: String, 
+      required: [true, 'El nombre del servicio es obligatorio'], 
+      unique: true, 
+      trim: true, 
+      maxlength: [100, 'El nombre no puede exceder los 100 caracteres'] 
+    },
+    descripcion: { 
+      type: String, 
+      trim: true, 
+      maxlength: [255, 'La descripción no puede exceder los 255 caracteres'] 
+    },
+    categoria: {
+      type: String,
+      enum: {
+        values: ['CONSULTA', 'CIRUGIA', 'VACUNACION', 'DESPARASITACION', 'ESTETICA_BANO', 'LABORATORIO', 'URGENCIA', 'OTRO'],
+        message: 'La categoría {VALUE} no es válida'
+      },
+      default: 'CONSULTA'
+    },
+    precio: { 
+      type: Number, 
+      required: [true, 'El precio del servicio es obligatorio'], 
+      min: [0, 'El precio no puede ser negativo'], 
+      default: 0 
+    },
+    duracionMinutos: {
+      type: Number,
+      default: 30,
+      min: [5, 'La duración mínima es de 5 minutos']
+    },
+    requiereAyuno: {
+      type: Boolean,
+      default: false
+    },
+    indicacionesPrevias: {
+      type: String,
+      trim: true
+    },
+    estado: { 
+      type: String, 
+      enum: ['Activo', 'Inactivo'], 
+      default: 'Activo' 
+    },
+    creadoPor: { 
+      type: Schema.Types.ObjectId, 
+      ref: 'Usuario' 
+    }
+  },
+  { 
+    timestamps: true,
+    collection: 'servicios'
+  }
+);
+
+export default model('Servicio', servicioSchema);
+
+===== src/routes/auth.routes.js =====
+import { Router } from 'express';
+import { createUser } from '../controllers/usuarios.controllers.js';
+import { loginUser, verifyAuthenticate } from '../controllers/auth.controllers.js';
+
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import withoutRoleMiddleware from '../middlewares/without-role.middleware.js';
+
+// Crea una instancia de las rutas de Express
+const router = Router();
+
+// Define las rutas para la autenticacion
+
+// 1. Registro publico de usuarios (default: CUSTOMER) Middleware asegurarme que solo se registre CUSTOMER
+router.post('/register', withoutRoleMiddleware, createUser);
+
+// 2. Login de usuarios
+router.post('/login', loginUser);
+
+// 3. Renovación de Credenciales (Token)
+router.get('/renew-token', authMiddleware, verifyAuthenticate);
+
+// 4. Recuperar contraseña
+// 5. Habilitar cuenta registrada publicamente
+
+
+// Exportar las rutas definidas en este archivo
+export default router;
+===== src/routes/categorias.routes.js =====
+import { Router } from "express";
+
+import { createCategory, deleteCategory, getCategories, getCategory, updateCategory } from "../controllers/categorias.controllers.js";
+import { authMiddleware } from "../middlewares/authenticate.middleware.js";
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+
+
+// Crea una instancia de las rutas de Express
+const router = Router();    
+
+// Define las rutas para las categorias
+router.post( 
+    '/',                                                                // Ruta
+    [ authMiddleware, authorizationMiddleware(['ADMIN']) ],    // Lista de Middlewares next()
+    createCategory                                                      // Controlador
+);
+router.get( '/', getCategories );
+router.delete( 
+    '/:id', 
+    authMiddleware, authorizationMiddleware(['ADMIN']), 
+    deleteCategory 
+);
+router.patch( 
+    '/:id', 
+    authMiddleware, authorizationMiddleware(['ADMIN','SELLER']), 
+    updateCategory 
+);
+router.get( '/:id', authMiddleware, getCategory );
+
+
+// Exportar las rutas definidas en este archivo
+export default router;
+===== src/routes/citas.routes.js =====
+import { Router } from 'express';
+import {
+    actualizarCita,
+    cancelarCita,
+    crearCita,
+    obtenerCitaPorId,
+    obtenerCitas
+} from '../controllers/citas.controllers.js';
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import { ROLES } from '../config/constant-roles.js';
+
+const router = Router();
+
+router.post(
+    '/',
+    authMiddleware,
+    authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.CLIENTE]),
+    crearCita
+);
+router.get(
+    '/',
+    authMiddleware,
+    authorizationMiddleware([
+        ROLES.ADMIN,
+        ROLES.RECEPCIONISTA,
+        ROLES.VETERINARIO,
+        ROLES.CLIENTE
+    ]),
+    obtenerCitas
+);
+router.get(
+    '/:id',
+    authMiddleware,
+    authorizationMiddleware([
+        ROLES.ADMIN,
+        ROLES.RECEPCIONISTA,
+        ROLES.VETERINARIO,
+        ROLES.CLIENTE
+    ]),
+    obtenerCitaPorId
+);
+router.put(
+    '/:id',
+    authMiddleware,
+    authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.CLIENTE]),
+    actualizarCita
+);
+router.patch(
+    '/:id/cancelar',
+    authMiddleware,
+    authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.CLIENTE]),
+    cancelarCita
+);
+
+export default router;
+
+===== src/routes/clientes.routes.js =====
+import { Router } from 'express';
+import {
+    crearCliente,
+    obtenerClientes,
+    obtenerClientePorId,
+    actualizarCliente,
+    eliminarCliente
+} from '../controllers/clientes.controllers.js';
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import { ROLES } from '../config/constant-roles.js';
+
+const router = Router();
+
+// Todas las rutas de clientes requieren autenticación
+router.use(authMiddleware);
+
+// 1. Crear nuevo cliente (Admin y Recepcionista)
+router.post('/', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), crearCliente);
+
+// 2. Listar clientes con paginación y filtros (Admin, Recepcionista y Veterinario)
+router.get('/', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]), obtenerClientes);
+
+// 3. Obtener cliente por ID (Admin, Recepcionista y Veterinario)
+router.get('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]), obtenerClientePorId);
+
+// 4. Actualizar cliente (Admin y Recepcionista)
+router.patch('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), actualizarCliente);
+
+// 5. Eliminar cliente (Solo Administrador)
+router.delete('/:id', authorizationMiddleware([ROLES.ADMIN]), eliminarCliente);
+
+export default router;
+
+===== src/routes/empleados.routes.js =====
+import { Router } from 'express';
+import {
+    crearEmpleado,
+    obtenerEmpleados,
+    obtenerVeterinariosActivos,
+    obtenerEmpleadoPorId,
+    actualizarEmpleado,
+    eliminarEmpleado
+} from '../controllers/empleados.controllers.js';
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import { ROLES } from '../config/constant-roles.js';
+
+const router = Router();
+
+// Todas las rutas de empleados requieren autenticación
+router.use(authMiddleware);
+
+// 1. Crear nuevo empleado (Solo Administrador)
+router.post('/', authorizationMiddleware([ROLES.ADMIN]), crearEmpleado);
+
+// 2. Listar empleados con filtros de rol, sede, etc. (Admin y Recepcionista)
+router.get('/', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), obtenerEmpleados);
+
+router.get(
+    '/veterinarios/activos',
+    authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.CLIENTE]),
+    obtenerVeterinariosActivos
+);
+
+// 3. Obtener un empleado por ID (Admin, Recepcionista y Veterinario)
+router.get('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]), obtenerEmpleadoPorId);
+
+// 4. Actualizar empleado (Solo Administrador)
+router.patch('/:id', authorizationMiddleware([ROLES.ADMIN]), actualizarEmpleado);
+
+// 5. Eliminar empleado (Solo Administrador)
+router.delete('/:id', authorizationMiddleware([ROLES.ADMIN]), eliminarEmpleado);
+
+export default router;
+
+===== src/routes/mascota.routes.js =====
+import { Router } from 'express';
+
+import { crearMascota, obtenerMascotas, obtenerMascotaPorId, actualizarMascota, eliminarMascota } from '../controllers/mascotas.controllers.js';
+
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import { ROLES } from '../config/constant-roles.js';
+
+const router = Router();
+
+
+router.use(authMiddleware);
+
+
+router.post( '/', authorizationMiddleware([ROLES.ADMIN, ROLES.CLIENTE]), crearMascota  );
+
+router.get( '/', authorizationMiddleware([ ROLES.ADMIN, ROLES.RECEPCIONISTA, 
+    ROLES.VETERINARIO,ROLES.CLIENTE ]), obtenerMascotas );
+
+router.get( '/:id', authorizationMiddleware([ ROLES.ADMIN, ROLES.RECEPCIONISTA,
+        ROLES.VETERINARIO, ROLES.CLIENTE ]), obtenerMascotaPorId );
+
+router.patch( '/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.CLIENTE]), actualizarMascota );
+
+router.delete( '/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.CLIENTE]), eliminarMascota );
+
+export default router;
+
+
+===== src/routes/productos.routes.js =====
+import { Router } from "express";
+import { createProduct, deleteProduct, getProducts, getProduct, updateProduct } from "../controllers/productos.controllers.js";
+import { authMiddleware } from "../middlewares/authenticate.middleware.js";
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+
+
+// Crea una instancia de las rutas de Express
+const router = Router();    
+
+// Define las rutas para los productos
+router.post( '/', authMiddleware, authorizationMiddleware(['ADMIN']), createProduct );
+router.get( '/', getProducts );
+router.delete( '/:id', authMiddleware, authorizationMiddleware(['ADMIN']), deleteProduct );
+router.patch( '/:id', authMiddleware, authorizationMiddleware(['ADMIN','SELLER']), updateProduct );
+router.get( '/:id', authMiddleware, getProduct );
+
+
+// Exportar las rutas definidas en este archivo
+export default router;
+===== src/routes/sedes.routes.js =====
+import { Router } from 'express';
+import {
+    crearSede,
+    obtenerSedes,
+    obtenerSedePorId,
+    actualizarSede,
+    eliminarSede
+} from '../controllers/sedes.controllers.js';
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import { ROLES } from '../config/constant-roles.js';
+
+const router = Router();
+
+router.get('/', obtenerSedes);
+router.get('/:id', obtenerSedePorId);
+
+router.use(authMiddleware);
+
+router.post('/', authorizationMiddleware([ROLES.ADMIN]), crearSede);
+router.patch('/:id', authorizationMiddleware([ROLES.ADMIN]), actualizarSede);
+router.delete('/:id', authorizationMiddleware([ROLES.ADMIN]), eliminarSede);
+
+export default router;
+
+===== src/routes/servicios.routes.js =====
+import { Router } from "express";
+import { crearServicio, obtenerServicios, eliminarServicio, actualizarServicio, obtenerServicio } from '../controllers/servicios.controllers.js';
+import { authMiddleware } from '../middlewares/authenticate.middleware.js';
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+
+const router = Router();
+
+router.post( '/', authMiddleware, authorizationMiddleware(['ADMIN']), crearServicio );
+router.get( '/', obtenerServicios );
+router.delete( '/:id', authMiddleware, authorizationMiddleware(['ADMIN']), eliminarServicio );
+router.patch( '/:id', authMiddleware, authorizationMiddleware(['ADMIN']), actualizarServicio );
+router.get( '/:id', obtenerServicio );
+
+export default router;
+===== src/routes/usuarios.routes.js =====
+import { Router } from "express";
+import { createUser, deleteUser, getUsers, getUser, updateUser } from "../controllers/usuarios.controllers.js";
+import { authMiddleware } from "../middlewares/authenticate.middleware.js";
+import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
+import { ROLES } from "../config/constant-roles.js";
+
+const router = Router();    
+
+// 1. Registro Privado (Solo ADMINISTRADOR)
+router.post( '/', authMiddleware, authorizationMiddleware([ROLES.ADMIN]), createUser );
+
+// 2. Listado con paginación y filtro de estado (Solo ADMINISTRADOR)
+router.get( '/', authMiddleware, authorizationMiddleware([ROLES.ADMIN]), getUsers );
+
+// 3. Operaciones individuales por ID
+router.delete( '/:id', authMiddleware, authorizationMiddleware([ROLES.ADMIN]), deleteUser );
+router.patch( '/:id', authMiddleware, authorizationMiddleware([ROLES.ADMIN]), updateUser );
+router.get( '/:id', authMiddleware, authorizationMiddleware([ROLES.ADMIN]), getUser );
+
+export default router;
+
+===== src/services/categorias.services.js =====
+import CategoryModel from "../models/categoria.model.js"
+
+const dbCreateCategory = async ( newCategory ) => {
+    return await CategoryModel.create( newCategory );  // Registrar en la BD
+}
+
+const dbGetCategories = async () => {
+    return await CategoryModel.find({ status: true }).populate('createdBy');   // Consultar todos las categorias registradas
+}
+
+const dbDeleteCategory = async ( id ) => {
+    // return await CategoryModel.findByIdAndDelete( id );
+    return await CategoryModel.findOneAndDelete({ _id: id });
+}
+
+const dbUpdateCategory = async ( id, categoryUpdated ) => {
+    // return await CategoryModel.findByIdAndUpdate( 
+    //     id,                 // El ID del Documento que deseamos actualizar 
+    //     categoryUpdated,    // El objeto con los datos del Documento que deseamos actualizar
+    //     { new: true }       // Configuracion para que retorne el documento actualizado
+    // );
+    return await CategoryModel.findOneAndUpdate(
+        { _id: id },            // Objeto de consulta para buscar el documento que deseamos actualizar
+        categoryUpdated,        // El objeto con los datos del Documento que deseamos actualizar
+        { new: true }           // Configuracion para que retorne el documento actualizado
+    );
+
+}
+
+const dbGetCategory = async ( id ) => {
+    // return await CategoryModel.findById( id );       // Obtiene una categoria por su ID
+    return await CategoryModel.findOne({ _id: id });
+}
+
+
+export {
+    dbCreateCategory,
+    dbGetCategories,
+    dbDeleteCategory,
+    dbUpdateCategory,
+    dbGetCategory
+}
+===== src/services/citas.services.js =====
+import mongoose from 'mongoose';
+import Cita from '../models/cita.model.js';
+import Cliente from '../models/auth/cliente.model.js';
+import Empleado from '../models/auth/empleado.model.js';
+import Mascota from '../models/mascota.model.js';
+import Servicio from '../models/servicio.model.js';
+import Sede from '../models/sede.model.js';
+import Usuario from '../models/auth/usuario.model.js';
+import { resolverPerfilCliente, resolverPerfilVeterinario } from '../helpers/user-orchestrator.helper.js';
+import { ROLES } from '../config/constant-roles.js';
+import disponibilidadService from './disponibilidadService.js';
+
+const ANTICIPACION_MINIMA_CLIENTE_DIAS = 2;
+const ANTICIPACION_CANCELACION_CLIENTE_HORAS = 24;
+const ESTADOS_QUE_RESERVAN_HORARIO = ['PROGRAMADA', 'CONFIRMADA'];
+const ESTADOS_NO_EDITABLES = ['ATENDIDA', 'NO_ASISTIO', 'CANCELADA'];
+const MS_POR_DIA = 24 * 60 * 60 * 1000;
+
+const crearError = (code, message, status) => {
+    const error = new Error(message);
+    error.code = code;
+    error.status = status;
+    return error;
+};
+
+const errorDeValidacion = (message) => crearError('VALIDATION_ERROR', message, 400);
+const errorNoEncontrado = (message) => crearError('NOT_FOUND', message, 404);
+const errorSinPermiso = (message) => crearError('FORBIDDEN', message, 403);
+const errorConflicto = (message) => crearError('CITA_CONFLICTO', message, 409);
+
+const obtenerRol = (usuario) => usuario?.rol || usuario?.role;
+const obtenerId = (valor) => valor?._id || valor;
+const idIgual = (a, b) => String(obtenerId(a)) === String(obtenerId(b));
+
+const parsearFechaUtc = (valor, campo) => {
+    if (valor instanceof Date) {
+        if (!Number.isNaN(valor.getTime())) return valor;
+        throw errorDeValidacion(`${campo} debe ser una fecha válida`);
+    }
+
+    if (typeof valor !== 'string' || !valor.trim()) {
+        throw errorDeValidacion(`${campo} debe ser una fecha válida`);
+    }
+
+    const fechaConZona = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(valor)
+        ? valor
+        : `${valor}Z`;
+    const fecha = new Date(fechaConZona);
+    if (Number.isNaN(fecha.getTime())) {
+        throw errorDeValidacion(`${campo} debe ser una fecha válida`);
+    }
+    return fecha;
+};
+
+const resolverPerfil = async (resolver, identificador, nombre) => {
+    try {
+        return await resolver(identificador);
+    } catch (error) {
+        if (error.name === 'CastError') throw error;
+        if (error.name === 'Error') {
+            throw errorDeValidacion(error.message || `El perfil de ${nombre} no es válido`);
+        }
+        throw error;
+    }
+};
+
+const obtenerUsuarioAutenticado = async (usuarioAutenticado) => {
+    const usuarioId = obtenerId(usuarioAutenticado);
+    if (!usuarioId) throw errorSinPermiso('Se requiere un usuario autenticado');
+
+    if (usuarioAutenticado.rol) return usuarioAutenticado;
+
+    const usuario = await Usuario.findById(usuarioId).select('rol activo cliente empleado');
+    if (!usuario || !usuario.activo) throw errorSinPermiso('El usuario no está activo');
+    return usuario;
+};
+
+const resolverClienteUsuario = async (usuario) => {
+    const cliente = await resolverPerfil(resolverPerfilCliente, usuario._id, 'cliente');
+    if (!cliente.activo) throw errorSinPermiso('El perfil de cliente está inactivo');
+    return cliente;
+};
+
+const resolverEmpleado = async (identificador) => {
+    const empleado = await resolverPerfil(resolverPerfilVeterinario, identificador, 'veterinario');
+    if (!empleado.activo || !empleado.usuario?.activo) {
+        throw errorDeValidacion('El veterinario debe estar activo');
+    }
+    return empleado;
+};
+
+const validarAccesoCita = async (cita, usuarioAutenticado) => {
+    const usuario = await obtenerUsuarioAutenticado(usuarioAutenticado);
+    const rol = obtenerRol(usuario);
+
+    if ([ROLES.ADMIN, ROLES.RECEPCIONISTA].includes(rol)) return usuario;
+
+    if (rol === ROLES.CLIENTE) {
+        const cliente = await resolverClienteUsuario(usuario);
+        if (!idIgual(cita.cliente, cliente._id)) {
+            throw errorSinPermiso('No tienes permiso para consultar esta cita');
+        }
+        return usuario;
+    }
+
+    if (rol === ROLES.VETERINARIO) {
+        const empleado = await resolverEmpleado(usuario._id);
+        if (!idIgual(cita.empleado, empleado._id)) {
+            throw errorSinPermiso('No tienes permiso para consultar esta cita');
+        }
+        return usuario;
+    }
+
+    throw errorSinPermiso('No tienes permiso para consultar citas');
+};
+
+const validarAnticipacionCliente = (fechaInicio, usuario) => {
+    if (
+        obtenerRol(usuario) === ROLES.CLIENTE &&
+        fechaInicio.getTime() < Date.now() + ANTICIPACION_MINIMA_CLIENTE_DIAS * MS_POR_DIA
+    ) {
+        throw errorDeValidacion('Las citas deben reservarse con al menos 2 días de anticipación');
+    }
+};
+
+const validarAnticipacionCambio = (fechaInicio, usuario) => {
+    if (
+        obtenerRol(usuario) === ROLES.CLIENTE &&
+        fechaInicio.getTime() - Date.now() < ANTICIPACION_CANCELACION_CLIENTE_HORAS * 60 * 60 * 1000
+    ) {
+        throw errorConflicto('Solo puedes reprogramar o cancelar con al menos 24 horas de anticipación');
+    }
+};
+
+const cargarRelacionesCita = (query) => query
+    .populate('cliente')
+    .populate('mascota')
+    .populate('servicio')
+    .populate('empleado')
+    .populate('sede')
+    .populate('creadaPor');
+
+const validarRelacionVet = (servicio, empleado, sede) => {
+    if (!servicio.requiereVeterinario) return;
+
+    const atiendeSede = empleado.sedes.some((id) => idIgual(id, sede._id));
+    const atiendeServicio = empleado.servicios.some((id) => idIgual(id, servicio._id));
+    if (!atiendeSede || !atiendeServicio) {
+        throw errorDeValidacion('El veterinario no atiende en la sede o no realiza el servicio seleccionado');
+    }
+};
+
+const resolverDatosCita = async ({ cliente, mascota, empleado, sede, servicio, fechaInicio }) => {
+    const perfilCliente = await resolverPerfil(resolverPerfilCliente, cliente, 'cliente');
+    if (!perfilCliente.activo) throw errorDeValidacion('El cliente está inactivo');
+
+    const [mascotaEncontrada, servicioEncontrado, sedeEncontrada, empleadoEncontrado] = await Promise.all([
+        Mascota.findById(mascota),
+        Servicio.findById(servicio),
+        Sede.findById(sede),
+        resolverEmpleado(empleado)
+    ]);
+
+    if (!mascotaEncontrada) throw errorNoEncontrado('No se encontró la mascota');
+    if (!idIgual(mascotaEncontrada.cliente, perfilCliente._id)) {
+        throw errorDeValidacion('La mascota no pertenece al cliente indicado');
+    }
+    if (!mascotaEncontrada.activa) throw errorDeValidacion('La mascota está inactiva');
+    if (!servicioEncontrado || servicioEncontrado.estado !== 'Activo') {
+        throw errorNoEncontrado('El servicio no existe o está inactivo');
+    }
+    if (!sedeEncontrada || !sedeEncontrada.activa) {
+        throw errorNoEncontrado('La sede no existe o está inactiva');
+    }
+
+    validarRelacionVet(servicioEncontrado, empleadoEncontrado, sedeEncontrada);
+
+    const duracionMinutos = Number(servicioEncontrado.duracionMinutos);
+    if (!Number.isFinite(duracionMinutos) || duracionMinutos <= 0) {
+        throw errorDeValidacion('El servicio no tiene una duración válida configurada');
+    }
+
+    const fechaFin = new Date(fechaInicio.getTime() + duracionMinutos * 60 * 1000);
+    return {
+        cliente: perfilCliente,
+        mascota: mascotaEncontrada,
+        servicio: servicioEncontrado,
+        sede: sedeEncontrada,
+        empleado: empleadoEncontrado,
+        fechaInicio,
+        fechaFin
+    };
+};
+
+const validarDisponibilidadYSolapamiento = async ({
+    empleado,
+    sede,
+    fechaInicio,
+    fechaFin,
+    excluirCitaId
+}) => {
+    const resultado = await disponibilidadService.estaDisponible(
+        empleado._id,
+        sede._id,
+        fechaInicio,
+        fechaFin
+    );
+    if (resultado?.disponible !== true) {
+        throw errorConflicto('El veterinario no está disponible en el horario solicitado');
+    }
+
+    const filtroSolapamiento = {
+        empleado: empleado._id,
+        estado: { $in: ESTADOS_QUE_RESERVAN_HORARIO },
+        fechaInicio: { $lt: fechaFin },
+        fechaFin: { $gt: fechaInicio }
+    };
+    if (excluirCitaId) filtroSolapamiento._id = { $ne: excluirCitaId };
+
+    const citaSolapada = await Cita.exists(filtroSolapamiento);
+    if (citaSolapada) {
+        throw errorConflicto('El veterinario ya tiene una cita en ese horario');
+    }
+};
+
+const agregarCambio = (historial, usuarioId, campo, valorAnterior, valorNuevo, motivo = '') => {
+    if (String(valorAnterior ?? '') === String(valorNuevo ?? '')) return;
+    historial.push({
+        fecha: new Date(),
+        usuario: usuarioId,
+        campo,
+        valorAnterior,
+        valorNuevo,
+        motivo
+    });
+};
+
+const validarId = (id, nombre = 'ID') => {
+    if (!mongoose.isValidObjectId(id)) throw errorDeValidacion(`${nombre} no tiene un formato válido`);
+};
+
+export const dbCrearCita = async (
+    { cliente, mascota, empleado, sede, servicio, fechaInicio, observaciones },
+    creadaPorId
+) => {
+    validarId(creadaPorId, 'creadaPorId');
+    const usuarioCreador = await Usuario.findById(creadaPorId).select('rol activo cliente');
+    if (!usuarioCreador || !usuarioCreador.activo) {
+        throw errorSinPermiso('El usuario que crea la cita no existe o está inactivo');
+    }
+
+    if (obtenerRol(usuarioCreador) === ROLES.CLIENTE) {
+        const clientePropio = await resolverClienteUsuario(usuarioCreador);
+        cliente = clientePropio._id;
+    }
+
+    validarId(mascota, 'mascota');
+    validarId(sede, 'sede');
+    validarId(servicio, 'servicio');
+    validarId(empleado, 'empleado');
+
+    const inicioUtc = parsearFechaUtc(fechaInicio, 'fechaInicio');
+    validarAnticipacionCliente(inicioUtc, usuarioCreador);
+
+    const datosCita = await resolverDatosCita({
+        cliente,
+        mascota,
+        empleado,
+        sede,
+        servicio,
+        fechaInicio: inicioUtc
+    });
+
+    await validarDisponibilidadYSolapamiento(datosCita);
+    const cita = await Cita.create({
+        cliente: datosCita.cliente._id,
+        mascota: datosCita.mascota._id,
+        servicio: datosCita.servicio._id,
+        empleado: datosCita.empleado._id,
+        sede: datosCita.sede._id,
+        fechaInicio: datosCita.fechaInicio,
+        fechaFin: datosCita.fechaFin,
+        observaciones,
+        creadaPor: usuarioCreador._id
+    });
+
+    return cargarRelacionesCita(Cita.findById(cita._id));
+};
+
+export const dbObtenerCitas = async (filtros = {}, paginacion = {}, usuarioAutenticado) => {
+    const usuario = await obtenerUsuarioAutenticado(usuarioAutenticado);
+    const rol = obtenerRol(usuario);
+    const query = {};
+
+    if (filtros.estado) query.estado = filtros.estado;
+    if (filtros.sede) query.sede = filtros.sede;
+    if (filtros.empleado) query.empleado = filtros.empleado;
+    if (filtros.mascota) query.mascota = filtros.mascota;
+
+    if (filtros.desde || filtros.hasta) {
+        query.fechaInicio = {};
+        if (filtros.desde) query.fechaInicio.$gte = parsearFechaUtc(filtros.desde, 'desde');
+        if (filtros.hasta) query.fechaInicio.$lte = parsearFechaUtc(filtros.hasta, 'hasta');
+        if (
+            query.fechaInicio.$gte &&
+            query.fechaInicio.$lte &&
+            query.fechaInicio.$gte > query.fechaInicio.$lte
+        ) {
+            throw errorDeValidacion('desde no puede ser posterior a hasta');
+        }
+    }
+
+    if (rol === ROLES.CLIENTE) {
+        const cliente = await resolverClienteUsuario(usuario);
+        query.cliente = cliente._id;
+    } else if (rol === ROLES.VETERINARIO) {
+        const empleado = await resolverEmpleado(usuario._id);
+        query.empleado = empleado._id;
+    } else if (![ROLES.ADMIN, ROLES.RECEPCIONISTA].includes(rol)) {
+        throw errorSinPermiso('No tienes permiso para listar citas');
+    }
+
+    const pagina = Math.max(1, Number.parseInt(paginacion.pagina, 10) || 1);
+    const limite = Math.min(100, Math.max(1, Number.parseInt(paginacion.limite, 10) || 10));
+    const [citas, total] = await Promise.all([
+        cargarRelacionesCita(Cita.find(query))
+            .sort({ fechaInicio: 1 })
+            .skip((pagina - 1) * limite)
+            .limit(limite),
+        Cita.countDocuments(query)
+    ]);
+
+    return { citas, total, pagina, limite, totalPaginas: Math.ceil(total / limite) };
+};
+
+export const dbObtenerCitaPorId = async (id, usuarioAutenticado) => {
+    validarId(id, 'id');
+    const cita = await cargarRelacionesCita(Cita.findById(id));
+    if (!cita) throw errorNoEncontrado('No se encontró la cita');
+    await validarAccesoCita(cita, usuarioAutenticado);
+    return cita;
+};
+
+export const dbActualizarCita = async (id, datos, usuarioAutenticado) => {
+    const cita = await dbObtenerCitaPorId(id, usuarioAutenticado);
+    if (ESTADOS_NO_EDITABLES.includes(cita.estado)) {
+        throw errorConflicto(`No se puede editar una cita en estado ${cita.estado}`);
+    }
+
+    const usuario = await obtenerUsuarioAutenticado(usuarioAutenticado);
+    const nuevaFechaInicio = datos.fechaInicio !== undefined
+        ? parsearFechaUtc(datos.fechaInicio, 'fechaInicio')
+        : cita.fechaInicio;
+    if (datos.fechaInicio !== undefined && nuevaFechaInicio.getTime() !== cita.fechaInicio.getTime()) {
+        validarAnticipacionCambio(cita.fechaInicio, usuario);
+    }
+
+    const datosRelacionados = await resolverDatosCita({
+        cliente: cita.cliente._id,
+        mascota: datos.mascota ?? cita.mascota._id,
+        empleado: datos.empleado ?? cita.empleado._id,
+        sede: datos.sede ?? cita.sede._id,
+        servicio: datos.servicio ?? cita.servicio._id,
+        fechaInicio: nuevaFechaInicio
+    });
+
+    await validarDisponibilidadYSolapamiento({
+        ...datosRelacionados,
+        excluirCitaId: cita._id
+    });
+
+    const motivo = typeof datos.motivo === 'string' ? datos.motivo.trim() : '';
+    const cambios = [
+        ['fechaInicio', cita.fechaInicio, datosRelacionados.fechaInicio],
+        ['fechaFin', cita.fechaFin, datosRelacionados.fechaFin],
+        ['mascota', cita.mascota._id, datosRelacionados.mascota._id],
+        ['empleado', cita.empleado._id, datosRelacionados.empleado._id],
+        ['sede', cita.sede._id, datosRelacionados.sede._id],
+        ['servicio', cita.servicio._id, datosRelacionados.servicio._id]
+    ];
+
+    if (datos.observaciones !== undefined) {
+        cambios.push(['observaciones', cita.observaciones, datos.observaciones]);
+    }
+
+    for (const [campo, valorAnterior, valorNuevo] of cambios) {
+        agregarCambio(cita.historialCambios, usuario._id, campo, valorAnterior, valorNuevo, motivo);
+    }
+
+    cita.fechaInicio = datosRelacionados.fechaInicio;
+    cita.fechaFin = datosRelacionados.fechaFin;
+    cita.mascota = datosRelacionados.mascota._id;
+    cita.empleado = datosRelacionados.empleado._id;
+    cita.sede = datosRelacionados.sede._id;
+    cita.servicio = datosRelacionados.servicio._id;
+    if (datos.observaciones !== undefined) cita.observaciones = datos.observaciones;
+
+    await cita.save();
+    return cargarRelacionesCita(Cita.findById(cita._id));
+};
+
+export const dbCancelarCita = async (id, motivo, usuarioAutenticado) => {
+    const motivoNormalizado = typeof motivo === 'string' ? motivo.trim() : '';
+    if (!motivoNormalizado) throw errorDeValidacion('motivoCancelacion es obligatorio');
+
+    const cita = await dbObtenerCitaPorId(id, usuarioAutenticado);
+    if (ESTADOS_NO_EDITABLES.includes(cita.estado)) {
+        throw errorConflicto(`No se puede cancelar una cita en estado ${cita.estado}`);
+    }
+
+    const usuario = await obtenerUsuarioAutenticado(usuarioAutenticado);
+    validarAnticipacionCambio(cita.fechaInicio, usuario);
+
+    const canceladaEn = new Date();
+    agregarCambio(cita.historialCambios, usuario._id, 'estado', cita.estado, 'CANCELADA', motivoNormalizado);
+    agregarCambio(
+        cita.historialCambios,
+        usuario._id,
+        'motivoCancelacion',
+        cita.motivoCancelacion,
+        motivoNormalizado,
+        motivoNormalizado
+    );
+    agregarCambio(cita.historialCambios, usuario._id, 'canceladaEn', cita.canceladaEn, canceladaEn, motivoNormalizado);
+    cita.estado = 'CANCELADA';
+    cita.motivoCancelacion = motivoNormalizado;
+    cita.canceladaEn = canceladaEn;
+    await cita.save();
+
+    return cargarRelacionesCita(Cita.findById(cita._id));
+};
+
+===== src/services/clientes.services.js =====
+import Cliente from '../models/auth/cliente.model.js';
+import Usuario from '../models/auth/usuario.model.js';
+import { generatePassword } from '../helpers/bcrypt.helpers.js';
+import { ROLES } from '../config/constant-roles.js';
+import { resolverPerfilCliente } from '../helpers/user-orchestrator.helper.js';
+
+/**
+ * Crea un cliente en la base de datos y lo vincula con su cuenta de Usuario.
+ * Permite recibir datos de un usuario nuevo para crearlo al vuelo o asociar un usuario existente.
+ */
+const dbCrearCliente = async (datos) => {
+    let usuarioId = datos.usuario || datos.usuarioId;
+
+    // Si no se proporcionó usuarioId pero sí datos personales de usuario
+    if (!usuarioId && (datos.correo || datos.email)) {
+        const correo = (datos.correo || datos.email).toLowerCase().trim();
+        let usuarioExistente = await Usuario.findOne({ correo });
+
+        if (usuarioExistente) {
+            if (usuarioExistente.cliente) {
+                throw new Error('El usuario con este correo ya tiene un perfil de cliente asignado');
+            }
+            usuarioId = usuarioExistente._id;
+        } else {
+            const plainPassword = datos.password || 'Cliente123*';
+
+            const nuevoUsuario = await Usuario.create({
+                nombres: datos.nombres || 'Cliente',
+                apellidos: datos.apellidos || 'ZoloMascotas',
+                tipoDocumento: datos.tipoDocumento || 'CC',
+                documento: datos.documento || `${Date.now()}`,
+                correo: correo,
+                telefono: datos.telefono || '3000000000',
+                passwordHash: generatePassword(plainPassword),
+                rol: ROLES.CLIENTE,
+                activo: datos.activo !== undefined ? datos.activo : true
+            });
+
+            usuarioId = nuevoUsuario._id;
+        }
+    }
+
+    if (!usuarioId) {
+        throw new Error('Debe proporcionar el ID de un usuario o los datos para registrarlo (correo, nombres, documento, etc.)');
+    }
+
+    // Crear el perfil del cliente
+    const nuevoCliente = await Cliente.create({
+        ...datos,
+        usuario: usuarioId,
+        consentimientoDatos: datos.consentimientoDatos !== undefined ? datos.consentimientoDatos : true
+    });
+
+    // Enlace bidireccional en el modelo Usuario
+    await Usuario.findByIdAndUpdate(usuarioId, {
+        cliente: nuevoCliente._id,
+        rol: ROLES.CLIENTE
+    });
+
+    return await Cliente.findById(nuevoCliente._id).populate('usuario');
+};
+
+/**
+ * Obtiene lista paginada de clientes con filtros opcionales.
+ */
+const dbObtenerClientes = async (pagina = 1, limite = 10, filtros = {}) => {
+    const pageNumber = Math.max(1, Number(pagina) || 1);
+    const limitNumber = Math.max(1, Number(limite) || 10);
+    const skip = (pageNumber - 1) * limitNumber;
+
+    const query = {};
+
+    if (filtros.activo === 'true' || filtros.activo === true) {
+        query.activo = true;
+    } else if (filtros.activo === 'false' || filtros.activo === false) {
+        query.activo = false;
+    }
+
+    const [clientes, total] = await Promise.all([
+        Cliente.find(query)
+            .skip(skip)
+            .limit(limitNumber)
+            .populate('usuario'),
+        Cliente.countDocuments(query)
+    ]);
+
+    return {
+        clientes,
+        total,
+        pagina: pageNumber,
+        limite: limitNumber,
+        totalPaginas: Math.ceil(total / limitNumber)
+    };
+};
+
+/**
+ * Obtiene un cliente por su ID.
+ */
+const dbObtenerClientePorId = async (id) => {
+    return await Cliente.findById(id).populate('usuario');
+};
+
+/**
+ * Actualiza los datos de un cliente (y de su usuario asociado si se envían).
+ */
+const dbActualizarCliente = async (id, datosActualizar) => {
+    const cliente = await Cliente.findById(id);
+    if (!cliente) return null;
+
+    // Si se enviaron campos personales para el usuario enlazado
+    const camposUsuario = {};
+    if (datosActualizar.nombres) camposUsuario.nombres = datosActualizar.nombres;
+    if (datosActualizar.apellidos) camposUsuario.apellidos = datosActualizar.apellidos;
+    if (datosActualizar.telefono) camposUsuario.telefono = datosActualizar.telefono;
+    if (datosActualizar.documento) camposUsuario.documento = datosActualizar.documento;
+    if (datosActualizar.tipoDocumento) camposUsuario.tipoDocumento = datosActualizar.tipoDocumento;
+    if (datosActualizar.correo) camposUsuario.correo = datosActualizar.correo.toLowerCase().trim();
+
+    if (Object.keys(camposUsuario).length > 0 && cliente.usuario) {
+        await Usuario.findByIdAndUpdate(cliente.usuario, camposUsuario, { runValidators: true });
+    }
+
+    const clienteActualizado = await Cliente.findByIdAndUpdate(
+        id,
+        datosActualizar,
+        { new: true, runValidators: true }
+    ).populate('usuario');
+
+    return clienteActualizado;
+};
+
+/**
+ * Elimina un cliente y desvincula la referencia en el usuario.
+ */
+const dbEliminarCliente = async (id) => {
+    const cliente = await Cliente.findById(id);
+    if (!cliente) return null;
+
+    if (cliente.usuario) {
+        await Usuario.findByIdAndUpdate(cliente.usuario, { cliente: null });
+    }
+
+    return await Cliente.findByIdAndDelete(id);
+};
+
+/**
+ * Resuelve y obtiene el perfil de cliente a partir del ID de Usuario o Cliente.
+ */
+const dbObtenerPerfilClientePorUsuario = async (identificador) => {
+    return await resolverPerfilCliente(identificador);
+};
+
+export {
+    dbCrearCliente,
+    dbObtenerClientes,
+    dbObtenerClientePorId,
+    dbActualizarCliente,
+    dbEliminarCliente,
+    dbObtenerPerfilClientePorUsuario
+};
+
+===== src/services/disponibilidadService.js =====
+const disponibilidadService = {
+    async estaDisponible(empleadoId, sedeId, fechaInicio, fechaFin) {
+        // TODO: Validar horario laboral, disponibilidades y bloqueos del empleado.
+        return { disponible: true };
+    }
+};
+
+export default disponibilidadService;
+
+===== src/services/empleados.services.js =====
+import Empleado from '../models/auth/empleado.model.js';
+import Usuario from '../models/auth/usuario.model.js';
+import '../models/sede.model.js';
+import '../models/servicio.model.js';
+import { generatePassword } from '../helpers/bcrypt.helpers.js';
+import { ROLES } from '../config/constant-roles.js';
+
+/**
+ * Crea un empleado en la base de datos y lo vincula con su cuenta de Usuario.
+ * Permite recibir datos de un usuario nuevo para crearlo al vuelo o asociar un usuario existente.
+ */
+const dbCrearEmpleado = async (datos) => {
+    let usuarioId = datos.usuario || datos.usuarioId;
+
+    // Si no se proporcionó un usuario existente pero se enviaron datos para crearlo
+    if (!usuarioId && (datos.correo || datos.email)) {
+        const correo = (datos.correo || datos.email).toLowerCase().trim();
+        let usuarioExistente = await Usuario.findOne({ correo });
+
+        if (usuarioExistente) {
+            if (usuarioExistente.empleado) {
+                throw new Error('El usuario con este correo ya tiene un perfil de empleado asignado');
+            }
+            usuarioId = usuarioExistente._id;
+        } else {
+            // Determinar rol principal para la cuenta de Usuario
+            const rolPrincipal = (datos.roles && datos.roles.length > 0) ? datos.roles[0] : ROLES.ADMIN;
+            const plainPassword = datos.password || 'Empleado123*';
+
+            const nuevoUsuario = await Usuario.create({
+                nombres: datos.nombres || 'Empleado',
+                apellidos: datos.apellidos || 'ZoloMascotas',
+                tipoDocumento: datos.tipoDocumento || 'CC',
+                documento: datos.documento || `${Date.now()}`,
+                correo: correo,
+                telefono: datos.telefono || '3000000000',
+                passwordHash: generatePassword(plainPassword),
+                rol: rolPrincipal,
+                activo: datos.activo !== undefined ? datos.activo : true
+            });
+
+            usuarioId = nuevoUsuario._id;
+        }
+    }
+
+    if (!usuarioId) {
+        throw new Error('Debe proporcionar el ID de un usuario o los datos para crearlo (correo, nombres, documento, etc.)');
+    }
+
+    // Crear el perfil del empleado
+    const nuevoEmpleado = await Empleado.create({
+        ...datos,
+        usuario: usuarioId
+    });
+
+    // Enlace bidireccional en el modelo Usuario
+    await Usuario.findByIdAndUpdate(usuarioId, {
+        empleado: nuevoEmpleado._id,
+        rol: (datos.roles && datos.roles[0]) ? datos.roles[0] : ROLES.ADMIN
+    });
+
+    return await Empleado.findById(nuevoEmpleado._id).populate(['usuario', 'sedes', 'servicios']);
+};
+
+/**
+ * Obtiene lista paginada y filtrada de empleados.
+ */
+const dbObtenerEmpleados = async (pagina = 1, limite = 10, filtros = {}) => {
+    const pageNumber = Math.max(1, Number(pagina) || 1);
+    const limitNumber = Math.max(1, Number(limite) || 10);
+    const skip = (pageNumber - 1) * limitNumber;
+
+    const query = {};
+
+    // Filtro por rol (ej. VETERINARIO, RECEPCIONISTA, ADMINISTRADOR)
+    if (filtros.rol && filtros.rol !== 'todos' && filtros.rol !== 'all') {
+        query.roles = filtros.rol;
+    }
+
+    // Filtro por estado activo/inactivo
+    if (filtros.activo === 'true' || filtros.activo === true) {
+        query.activo = true;
+    } else if (filtros.activo === 'false' || filtros.activo === false) {
+        query.activo = false;
+    }
+
+    // Filtro por sede
+    if (filtros.sede) {
+        query.sedes = filtros.sede;
+    }
+
+    // Filtro por servicio
+    if (filtros.servicio) {
+        query.servicios = filtros.servicio;
+    }
+
+    const [empleados, total] = await Promise.all([
+        Empleado.find(query)
+            .skip(skip)
+            .limit(limitNumber)
+            .populate(['usuario', 'sedes', 'servicios']),
+        Empleado.countDocuments(query)
+    ]);
+
+    return {
+        empleados,
+        total,
+        pagina: pageNumber,
+        limite: limitNumber,
+        totalPaginas: Math.ceil(total / limitNumber)
+    };
+};
+
+/**
+ * Obtiene un empleado por su ID con sus relaciones pobladas.
+ */
+const dbObtenerEmpleadoPorId = async (id) => {
+    return await Empleado.findById(id).populate(['usuario', 'sedes', 'servicios']);
+};
+
+/**
+ * Actualiza los datos de un empleado (y opcionalmente los datos de su usuario).
+ */
+const dbActualizarEmpleado = async (id, datosActualizar) => {
+    const empleado = await Empleado.findById(id);
+    if (!empleado) return null;
+
+    // Si se enviaron campos personales para el usuario enlazado
+    const camposUsuario = {};
+    if (datosActualizar.nombres) camposUsuario.nombres = datosActualizar.nombres;
+    if (datosActualizar.apellidos) camposUsuario.apellidos = datosActualizar.apellidos;
+    if (datosActualizar.telefono) camposUsuario.telefono = datosActualizar.telefono;
+    if (datosActualizar.documento) camposUsuario.documento = datosActualizar.documento;
+    if (datosActualizar.tipoDocumento) camposUsuario.tipoDocumento = datosActualizar.tipoDocumento;
+    if (datosActualizar.correo) camposUsuario.correo = datosActualizar.correo.toLowerCase().trim();
+
+    if (Object.keys(camposUsuario).length > 0 && empleado.usuario) {
+        await Usuario.findByIdAndUpdate(empleado.usuario, camposUsuario, { runValidators: true });
+    }
+
+    // Si se actualizan roles en el empleado, sincronizar el rol principal del usuario
+    if (datosActualizar.roles && datosActualizar.roles.length > 0 && empleado.usuario) {
+        await Usuario.findByIdAndUpdate(empleado.usuario, { rol: datosActualizar.roles[0] });
+    }
+
+    const empleadoActualizado = await Empleado.findByIdAndUpdate(
+        id,
+        datosActualizar,
+        { new: true, runValidators: true }
+    ).populate(['usuario', 'sedes', 'servicios']);
+
+    return empleadoActualizado;
+};
+
+/**
+ * Elimina un empleado de la BD y desvincula la referencia en el Usuario.
+ */
+const dbEliminarEmpleado = async (id) => {
+    const empleado = await Empleado.findById(id);
+    if (!empleado) return null;
+
+    if (empleado.usuario) {
+        await Usuario.findByIdAndUpdate(empleado.usuario, { empleado: null });
+    }
+
+    return await Empleado.findByIdAndDelete(id);
+};
+
+/**
+ * Obtiene la lista de veterinarios activos para consultas y citas.
+ */
+const dbObtenerVeterinariosActivos = async (filtros = {}) => {
+    return await Empleado.find({
+        activo: true,
+        roles: ROLES.VETERINARIO,
+        ...filtros
+    }).populate(['usuario', 'sedes', 'servicios']);
+};
+
+export {
+    dbCrearEmpleado,
+    dbObtenerEmpleados,
+    dbObtenerEmpleadoPorId,
+    dbActualizarEmpleado,
+    dbEliminarEmpleado,
+    dbObtenerVeterinariosActivos
+};
+
+===== src/services/mascotas.services.js =====
+import Mascota from '../models/mascota.model.js';
+
+// Crear una nueva mascota
+const dbCrearMascota = async (datos) => {
+    const nuevaMascota = await Mascota.create(datos);
+
+    return await Mascota.findById(nuevaMascota._id)
+        .populate({
+            path: 'cliente',
+            populate: { path: 'usuario' }
+        });
+};
+
+// Obtener mascotas con paginación y filtros
+const dbObtenerMascotas = async (pagina = 1, limite = 10, filtros = {}) => {
+    const pageNumber = Math.max(1, Number(pagina) || 1);
+    const limitNumber = Math.max(1, Number(limite) || 10);
+    const skip = (pageNumber - 1) * limitNumber;
+
+    const query = {};
+
+    // Filtrar por estado de la mascota
+    if (filtros.activa === 'true' || filtros.activa === true) {
+        query.activa = true;
+    } else if (filtros.activa === 'false' || filtros.activa === false) {
+        query.activa = false;
+    }
+
+    // Filtrar por cliente, cuando se proporcione su ID
+    if (filtros.cliente) {
+        query.cliente = filtros.cliente;
+    }
+
+    // Filtrar por especie
+    if (filtros.especie) {
+        query.especie = filtros.especie.toUpperCase();
+    }
+
+    const [mascotas, total] = await Promise.all([
+        Mascota.find(query)
+            .sort({ createdAt: -1 })
+            .skip(skip)
+            .limit(limitNumber)
+            .populate({
+                path: 'cliente',
+                populate: { path: 'usuario' }
+            }),
+
+        Mascota.countDocuments(query)
+    ]);
+
+    return {
+        mascotas,
+        total,
+        pagina: pageNumber,
+        limite: limitNumber,
+        totalPaginas: Math.ceil(total / limitNumber)
+    };
+};
+
+// Obtener una mascota por su ID
+const dbObtenerMascotaPorId = async (id) => {
+    return await Mascota.findById(id)
+        .populate({
+            path: 'cliente',
+            populate: { path: 'usuario' }
+        });
+};
+
+// Actualizar una mascota
+const dbActualizarMascota = async (id, datosActualizar) => {
+    return await Mascota.findByIdAndUpdate(
+        id,
+        datosActualizar,
+        { new: true, runValidators: true }
+    ).populate({
+        path: 'cliente',
+        populate: { path: 'usuario' }
+    });
+};
+
+const dbEliminarMascota = async (id) => {
+    return await Mascota.findByIdAndDelete({_id: id});
+}
+
+
+export {
+    dbCrearMascota,
+    dbObtenerMascotas,
+    dbObtenerMascotaPorId,
+    dbActualizarMascota,
+    dbEliminarMascota
+};
+
+
+
+
+
+
+
+
+
+===== src/services/productos.services.js =====
+import ProductModel from "../models/producto.model.js";
+
+const dbCreateProduct = async ( newProduct ) => {
+    return await ProductModel.create( newProduct );  // Registrar en la BD
+}
+
+const dbGetProducts = async () => {
+    return await ProductModel.find().populate(['createdBy', 'category']);   // Consultar todos los productos registrados
+}
+
+const dbDeleteProduct = async ( id ) => {
+    // return await ProductModel.findByIdAndDelete( id );
+    return await ProductModel.findOneAndDelete({ _id: id });
+}
+
+const dbUpdateProduct = async ( id, productUpdated ) => {
+    return await ProductModel.findOneAndUpdate(
+        { _id: id },            // Objeto de consulta para buscar el documento que deseamos actualizar
+        productUpdated,         // El objeto con los datos del Documento que deseamos actualizar
+        { new: true }           // Configuracion para que retorne el documento actualizado
+    );
+}
+
+const dbGetProduct = async ( id ) => {
+    // return await ProductModel.findById( id );       // Obtiene un producto por su ID
+    return await ProductModel.findOne({ _id: id });
+}
+
+
+export {
+    dbCreateProduct,
+    dbGetProducts,
+    dbDeleteProduct,
+    dbUpdateProduct,
+    dbGetProduct
+}
+===== src/services/sedes.services.js =====
+import Sede from '../models/sede.model.js';
+
+const dbCrearSede = async (datos) => {
+    return await Sede.create(datos);
+};
+
+const dbObtenerSedes = async (pagina = 1, limite = 10, filtros = {}) => {
+    const pageNumber = Math.max(1, Number(pagina) || 1);
+    const limitNumber = Math.min(100, Math.max(1, Number(limite) || 10));
+    const skip = (pageNumber - 1) * limitNumber;
+    const consulta = {};
+
+    if (filtros.activa === 'true') consulta.activa = true;
+    if (filtros.activa === 'false') consulta.activa = false;
+
+    if (filtros.ciudad) {
+        consulta.ciudad = { $regex: filtros.ciudad, $options: 'i' };
+    }
+
+    if (filtros.busqueda) {
+        consulta.$or = [
+            { nombre: { $regex: filtros.busqueda, $options: 'i' } },
+            { direccion: { $regex: filtros.busqueda, $options: 'i' } },
+            { ciudad: { $regex: filtros.busqueda, $options: 'i' } }
+        ];
+    }
+
+    const [sedes, total] = await Promise.all([
+        Sede.find(consulta)
+            .sort({ nombre: 1 })
+            .skip(skip)
+            .limit(limitNumber),
+        Sede.countDocuments(consulta)
+    ]);
+
+    return {
+        sedes,
+        paginacion: {
+            pagina: pageNumber,
+            limite: limitNumber,
+            total,
+            totalPaginas: Math.ceil(total / limitNumber)
+        }
+    };
+};
+
+const dbObtenerSedePorId = async (id) => {
+    return await Sede.findById(id).populate('creadoPor', 'nombre correo rol');
+};
+
+const dbActualizarSede = async (id, datos) => {
+    return await Sede.findByIdAndUpdate(id, datos, {
+        new: true,
+        runValidators: true
+    }).populate('creadoPor', 'nombre correo rol');
+};
+
+const dbEliminarSede = async (id) => {
+    return await Sede.findByIdAndDelete(
+        id
+    )
+};
+
+export {
+    dbCrearSede,
+    dbObtenerSedes,
+    dbObtenerSedePorId,
+    dbActualizarSede,
+    dbEliminarSede
+};
+
+===== src/services/servicios.services.js =====
+import servicioModel from "../models/servicio.model.js"
+
+const dbCrearServicio = async ( nuevoServicio ) => {
+    return await servicioModel.create( nuevoServicio );  // Registrar en la BD
+}
+
+// Obtener la lista de usuarios con paginación y filtro de estado (activos, inactivos o todos)
+const dbObtenerServicios = async ( page = 1, limit = 10, status = 'true' ) => {
+    // Paso 1: Sanitizar los valores de paginación (números enteros >= 1)
+    const pageNumber = Math.max( 1, Number( page ) || 1 );
+    const limitNumber = Math.min( 100, Math.max( 1, Number( limit ) || 10 ) );
+
+    // Paso 2: Calcular el desplazamiento o salto de registros (skip)
+    // Fórmula: (página - 1) * límite
+    const skip = ( pageNumber - 1 ) * limitNumber;
+
+    // Paso 3: Construir el filtro dinámico según el query param 'status'
+    //   - status === 'activo'  -> solo usuarios activos ({ status: 'Activo' })
+    //   - status === 'inactivo' -> solo usuarios inactivos ({ status: 'Inactivo' })
+    //   - status === 'todos'   -> todos sin distingo de status ({})
+    //   - por defecto        -> solo usuarios activos ({ })
+    let filter = {};
+
+    if ( status == 'activo' ) {
+        filter.estado = 'Activo';
+    } else if ( status == 'inactivo' ) {
+        filter.estado = 'Inactivo';
+    } else if ( status == 'all' ) {
+        filter = {}; // Objeto vacío: no filtra por status (trae todos)
+    } else {
+        filter = {}; // Valor por defecto
+    }
+
+    // Paso 4: Ejecutar en paralelo la consulta paginada y el conteo total con el mismo filtro
+    const [ servicios, total ] = await Promise.all([
+        // 4.1: Consulta los documentos aplicando el filtro, skip (saltar) y limit (cantidad máxima)
+        servicioModel.find( filter )
+            .sort({ nombre: 1 })
+            .skip( skip )
+            .limit( limitNumber ),
+
+        // 4.2: Cuenta el total de documentos que coinciden exactamente con el filtro aplicado
+        servicioModel.countDocuments( filter )
+    ]);
+    // Paso 5: Retornar los datos obtenidos junto con la metadata de paginación y filtro
+    return {
+        servicios,
+        paginacion: {
+            pagina: pageNumber,
+            limite: limitNumber,
+            total,
+            totalPaginas: Math.ceil( total / limitNumber )
+        },
+        // Mantiene compatibilidad con integraciones que usan nombres actuales.
+        total,
+        page: pageNumber,
+        limit: limitNumber,
+        totalPages: Math.ceil( total / limitNumber )
+    };
+}
+
+const dbEliminarServicio = async ( id ) => {
+    return await servicioModel.findOneAndDelete({ _id: id });
+}
+
+const dbActualizarServicio = async ( id, userUpdated ) => {
+    return await servicioModel.findOneAndUpdate(
+        { _id: id },            // Objeto de consulta para buscar el documento que deseamos actualizar
+        userUpdated,            // El objeto con los datos del Documento que deseamos actualizar
+        {
+            new: true,          // Retorna el documento ya actualizado
+            runValidators: true // Ejecuta las validaciones definidas en el Schema de Mongoose al actualizar
+        }
+    );
+}
+
+const dbObtenerServicio = async ( id ) => {
+    // return await UserModel.findById( id );       // Obtiene un usuario por su ID
+    return await servicioModel.findOne({ _id: id });
+}
+
+export {
+    dbCrearServicio,
+    dbActualizarServicio,
+    dbEliminarServicio,
+    dbObtenerServicios,
+    dbObtenerServicio
+}
+===== src/services/usuarios.services.js =====
+import Usuario from "../models/auth/usuario.model.js";
+import Cliente from "../models/auth/cliente.model.js";
+import Empleado from "../models/auth/empleado.model.js";
+import "../models/sede.model.js";
+import "../models/servicio.model.js";
+import { ROLES } from "../config/constant-roles.js";
+import {
+    orquestarCreacionUsuario,
+    orquestarActualizacionUsuario,
+    orquestarEliminacionUsuario,
+    resolverPerfilCliente
+} from "../helpers/user-orchestrator.helper.js";
+
+/**
+ * Crea un usuario en la base de datos junto a su perfil específico
+ * (Cliente o Empleado) de forma atómica y en cascada.
+ */
+const dbCreateUser = async (newUser) => {
+    return await orquestarCreacionUsuario(newUser);
+};
+
+// Obtener la lista de usuarios con paginación y filtro de estado y rol
+const dbGetUsers = async (page = 1, limit = 10, status = 'true', rol = 'all') => {
+    const pageNumber = Math.max(1, Number(page) || 1);
+    const limitNumber = Math.max(1, Number(limit) || 10);
+    const skip = (pageNumber - 1) * limitNumber;
+
+    let filter = {};
+
+    if (status === 'true' || status === true || status === 'activo') {
+        filter.activo = true;
+    } else if (status === 'false' || status === false || status === 'inactivo') {
+        filter.activo = false;
+    } else if (status === 'all' || status === 'todos') {
+        filter = {};
+    } else {
+        filter.activo = true;
+    }
+
+    if (rol && rol !== 'all' && rol !== 'todos') {
+        if ([ROLES.ADMIN, ROLES.VETERINARIO, ROLES.RECEPCIONISTA, ROLES.CLIENTE].includes(rol)) {
+            filter.rol = rol;
+        }
+    }
+
+    const [users, total] = await Promise.all([
+        Usuario.find(filter)
+            .skip(skip)
+            .limit(limitNumber)
+            .populate('cliente')
+            .populate({
+                path: 'empleado',
+                populate: ['sedes', 'servicios']
+            }),
+
+        Usuario.countDocuments(filter)
+    ]);
+
+    return {
+        users,
+        total,
+        page: pageNumber,
+        limit: limitNumber,
+        totalPages: Math.ceil(total / limitNumber)
+    };
+};
+
+const dbDeleteUser = async (id) => {
+    return await orquestarEliminacionUsuario(id);
+};
+
+const dbUpdateUser = async (id, userUpdated) => {
+    return await orquestarActualizacionUsuario(id, userUpdated);
+};
+
+const dbGetUser = async (id) => {
+    return await Usuario.findById(id)
+        .populate('cliente')
+        .populate({
+            path: 'empleado',
+            populate: ['sedes', 'servicios']
+        });
+};
+
+// Obtiene un usuario por su correo electrónico.
+const dbGetUserByEmail = async (correo, selectPassword = false) => {
+    if (!correo) return null;
+    let query = Usuario.findOne({
+        correo: correo.toLowerCase(),
+        activo: true
+    });
+
+    if (selectPassword) {
+        query = query.select('+passwordHash');
+    }
+
+    return await query
+        .populate('cliente')
+        .populate({
+            path: 'empleado',
+            populate: ['sedes', 'servicios']
+        })
+        .exec();
+};
+
+// Obtiene el perfil de Cliente a partir del ID de Usuario o Cliente
+const dbObtenerPerfilClientePorUsuario = async (identificador) => {
+    return await resolverPerfilCliente(identificador);
+};
+
+// Obtiene la lista de veterinarios activos con sus sedes y servicios
+const dbObtenerVeterinariosActivos = async (filtros = {}) => {
+    return await Empleado.find({
+        activo: true,
+        roles: ROLES.VETERINARIO,
+        ...filtros
+    }).populate(['usuario', 'sedes', 'servicios']);
+};
+
+export {
+    dbCreateUser,
+    dbGetUsers,
+    dbDeleteUser,
+    dbUpdateUser,
+    dbGetUser,
+    dbGetUserByEmail,
+    dbObtenerPerfilClientePorUsuario,
+    dbObtenerVeterinariosActivos
+};
+
+===== bruno/authentication/folder.yml =====
+info:
+  name: authentication
+  type: folder
+  seq: 5
+
+request:
+  auth: inherit
+
+===== bruno/authentication/Login User.yml =====
+info:
+  name: Login Usuario
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/auth/login"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "correo": "paula.gomez@correo.co",
+        "password": "Password123*"
+      }
+  auth: inherit
+
+runtime:
+  variables:
+    - name: baseUrl
+      value: localhost:3000
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/authentication/Registro Publico Usuario.yml =====
+info:
+  name: Registro Publico Usuario
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/auth/register"
+  headers:
+    - name: Content-Type
+      value: application/json
+  body:
+    type: json
+    data: |-
+      {
+        "nombres": "Carol Andrea",
+        "apellidos": "Gómez Ruiz",
+        "tipoDocumento": "CC",
+        "documento": "1098765435",
+        "correo": "carol.gomez@correo.co",
+        "telefono": "3151234568",
+        "password": "Password123*",
+        "direccion": "Calle 127 # 15 - 45, Bogotá",
+        "consentimientoDatos": true,
+        "contactoEmergencia": {
+          "nombre": "Carlos Gómez",
+          "telefono": "3109876543"
+        }
+      }
+  auth: inherit
+
+runtime:
+  variables:
+    - name: baseUrl
+      value: localhost:3000
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/authentication/Verifica Autenticacion.yml =====
+info:
+  name: Verifica Autenticacion
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/auth/renew-token"
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/bruno.json =====
+{
+  "version": "1",
+  "name": "SenaStore API",
+  "type": "collection",
+  "ignore": [
+    "node_modules",
+    ".git"
+  ]
+}
+
+===== bruno/categories/create-category.yml =====
+info:
+  name: Crear Categoria
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/categorias"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |
+      {
+        "nombre": "Medicamentos Veterinarios"
+      }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/categories/delete-category.yml =====
+info:
+  name: Eliminar Categoria
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/categorias/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: ID_AQUI
+      type: path
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/categories/folder.yml =====
+info:
+  name: categorias
+  type: folder
+  seq: 1
+
+request: {}
+
+===== bruno/categories/get-categories.yml =====
+info:
+  name: Listar Categorias
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/categorias"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/categories/get-category-by-id.yml =====
+info:
+  name: Obtener Categoria por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/categorias/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: ID_AQUI
+      type: path
+
+===== bruno/categories/update-category.yml =====
+info:
+  name: Actualizar Categoria
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/categorias/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: ID_AQUI
+      type: path
+  body:
+    type: json
+    data: |
+      {
+        "nombre": "Medicamentos e Insumos Actualizados"
+      }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/citas/Actualizar cita.yml =====
+info:
+  name: Actualizar cita
+  type: http
+  seq: 4
+
+http:
+  method: PUT
+  url: "{{baseUrl}}/api/citas/{{citaId}}"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "fechaInicio": "2030-01-16T15:00:00.000Z",
+        "observaciones": "Reprogramada para revisión"
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/citas/Cancelar cita.yml =====
+info:
+  name: Cancelar cita
+  type: http
+  seq: 5
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/citas/{{citaId}}/cancelar"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "motivoCancelacion": "El cliente necesita cambiar la fecha"
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/citas/Crear cita.yml =====
+info:
+  name: Crear cita
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/citas"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "cliente": "{{clienteId}}",
+        "mascota": "{{mascotaId}}",
+        "empleado": "{{veterinarioId}}",
+        "sede": "{{sedeId}}",
+        "servicio": "{{servicioId}}",
+        "fechaInicio": "2030-01-15T15:00:00.000Z",
+        "observaciones": "Consulta preventiva"
+      }
+  auth: inherit
+
+runtime:
+  variables:
+    - name: baseUrl
+      value: http://localhost:3000
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/citas/folder.yml =====
+info:
+  name: citas
+  type: folder
+  seq: 9
+
+request:
+  auth: inherit
+
+===== bruno/citas/Listar citas.yml =====
+info:
+  name: Listar citas
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/citas?estado=PROGRAMADA&pagina=1&limite=10"
+  params:
+    - name: estado
+      value: PROGRAMADA
+      type: query
+    - name: pagina
+      value: "1"
+      type: query
+    - name: limite
+      value: "10"
+      type: query
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/citas/Obtener cita.yml =====
+info:
+  name: Obtener cita
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/citas/{{citaId}}"
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/clientes/Actualizar Cliente.yml =====
+info:
+  name: Actualizar Cliente
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/clientes/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{clienteId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "direccion": "Carrera 15 # 85 - 24, Bogotá",
+        "telefono": "3209998877",
+        "contactoEmergencia": {
+          "nombre": "Esteban Jiménez",
+          "telefono": "3128887766"
+        },
+        "observaciones": "Dirección actualizada para domicilios y medicamentos"
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/clientes/Crear Cliente.yml =====
+info:
+  name: Crear Cliente
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/clientes"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nombres": "Paula Andrea",
+        "apellidos": "Gómez Ruiz",
+        "tipoDocumento": "CC",
+        "documento": "1056789012",
+        "correo": "paula.gomez@correo.co",
+        "telefono": "3201234567",
+        "password": "Password123*",
+        "direccion": "Calle 45 # 23 - 10, Apto 304, Saocha",
+        "consentimientoDatos": true,
+        "contactoEmergencia": {
+          "nombre": "Esteban Jiménez",
+          "telefono": "3119876543"
+        },
+        "observaciones": "Propietaria de 2 felinos rescatados",
+        "activo": true
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/clientes/Eliminar Cliente.yml =====
+info:
+  name: Eliminar Cliente
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/clientes/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{clienteId}}"
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/clientes/folder.yml =====
+info:
+  name: clientes
+  type: folder
+  seq: 8
+
+request:
+  auth: inherit
+
+===== bruno/clientes/Listar Clientes.yml =====
+info:
+  name: Listar Clientes
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/clientes?activo=true&pagina=1&limite=10"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: activo
+      value: "true"
+      type: query
+    - name: pagina
+      value: "1"
+      type: query
+    - name: limite
+      value: "10"
+      type: query
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/clientes/Obtener Cliente por ID.yml =====
+info:
+  name: Obtener Cliente por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/clientes/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{clienteId}}"
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/empleados/Actualizar Empleado.yml =====
+info:
+  name: Actualizar Empleado
+  type: http
+  seq: 5
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/empleados/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{empleadoId}}"
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "cargo": "Director Médico y Especialista",
+        "especialidades": [
+          "Cirugía General",
+          "Dermatología Canina",
+          "Ortopedia Veterinaria"
+        ],
+        "turno": "ROTATIVO",
+        "activo": true
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/empleados/Crear Empleado Recepcionista.yml =====
+info:
+  name: Crear Empleado Recepcionista
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/empleados"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nombres": "Laura Sofía",
+        "apellidos": "Vargas Cárdenas",
+        "tipoDocumento": "CC",
+        "documento": "1045678912",
+        "correo": "laura.vargas@zoolo.mx",
+        "telefono": "3156781234",
+        "password": "Password123*",
+        "roles": [
+          "RECEPCIONISTA"
+        ],
+        "cargo": "Recepcionista y Atención al Cliente",
+        "turno": "MAÑANA",
+        "cajaAsignada": "Caja 01 - Principal",
+        "activo": true
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/empleados/Crear Empleado Veterinario.yml =====
+info:
+  name: Crear Empleado Veterinario
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/empleados"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nombres": "Andrés Felipe",
+        "apellidos": "Morales Castro",
+        "tipoDocumento": "CC",
+        "documento": "1032456789",
+        "correo": "andres.morales@zoolo.mx",
+        "telefono": "3104567890",
+        "password": "Password123*",
+        "roles": [
+          "VETERINARIO"
+        ],
+        "cargo": "Médico Veterinario Cirujano",
+        "tarjetaProfesional": "TP-99887-COL",
+        "especialidades": [
+          "Cirugía General",
+          "Dermatología Canina"
+        ],
+        "sedes": [],
+        "servicios": [],
+        "activo": true
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/empleados/Eliminar Empleado.yml =====
+info:
+  name: Eliminar Empleado
+  type: http
+  seq: 6
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/empleados/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{empleadoId}}"
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/empleados/folder.yml =====
+info:
+  name: empleados
+  type: folder
+  seq: 7
+
+request:
+  auth: inherit
+
+===== bruno/empleados/Listar Empleados.yml =====
+info:
+  name: Listar Empleados
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/empleados?rol=VETERINARIO&activo=true&pagina=1&limite=10"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: rol
+      value: VETERINARIO
+      type: query
+    - name: activo
+      value: "true"
+      type: query
+    - name: pagina
+      value: "1"
+      type: query
+    - name: limite
+      value: "10"
+      type: query
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/empleados/Obtener Empleado por ID.yml =====
+info:
+  name: Obtener Empleado por ID
+  type: http
+  seq: 4
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/empleados/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{empleadoId}}"
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/health/folder.yml =====
+info:
+  name: health
+  type: folder
+  seq: 2
+
+request: {}
+
+===== bruno/health/health-check.yml =====
+info:
+  name: Health Check
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/health"
+  headers:
+    - name: Accept
+      value: application/json
+
+===== bruno/mascotas/Actualizar mascota.yml =====
+info:
+  name: Actualizar mascota
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: http://localhost:3000/api/mascotas
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/mascotas/Crear mascota.yml =====
+info:
+  name: Crear mascota
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: http://localhost:3000/api/mascotas
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/mascotas/Eliminar mascotas.yml =====
+info:
+  name: Eliminar mascotas
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: http://localhost:3000/api/mascotas
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/mascotas/folder.yml =====
+info:
+  name: mascotas
+  type: folder
+  seq: 9
+
+request:
+  auth: inherit
+
+===== bruno/mascotas/Obtener mascotas por ID.yml =====
+info:
+  name: Obtener mascotas por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: http://localhost:3000/api/mascotas
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/mascotas/Obtener mascotas.yml =====
+info:
+  name: Obtener mascotas
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: http://localhost:3000/api/mascotas
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/opencollection.yml =====
+opencollection: 1.0.0
+
+info:
+  name: Mascotas API
+config:
+  proxy:
+    inherit: true
+    config:
+      protocol: http
+      hostname: ""
+      port: ""
+      auth:
+        username: ""
+        password: ""
+      bypassProxy: ""
+bundled: false
+extensions: {}
+
+===== bruno/products/create-product.yml =====
+info:
+  name: Crear Producto
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/productos"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |
+      {
+        "codigo": "MED-001",
+        "nombre": "Amoxicilina 500mg Caninos/Felinos",
+        "unidad": "TABLETA",
+        "stockActual": 50,
+        "stockMinimo": 10,
+        "precioVenta": 15000,
+        "estado": "Activo",
+        "categoria": "ID_CATEGORIA_AQUI"
+      }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/products/delete-product.yml =====
+info:
+  name: Eliminar Producto
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/productos/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: ID_AQUI
+      type: path
+
+===== bruno/products/folder.yml =====
+info:
+  name: productos
+  type: folder
+  seq: 3
+
+request: {}
+
+===== bruno/products/get-product-by-id.yml =====
+info:
+  name: Obtener Producto por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/productos/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: ID_AQUI
+      type: path
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/products/get-products.yml =====
+info:
+  name: Listar Productos
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/productos"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/products/update-product.yml =====
+info:
+  name: Actualizar Producto
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/productos/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: ID_AQUI
+      type: path
+  body:
+    type: json
+    data: |
+      {
+        "precioVenta": 18000,
+        "stockActual": 45,
+        "estado": "Activo"
+      }
+
+===== bruno/Sedes/Actualizar Sede.yml =====
+info:
+  name: Actualizar Sede
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/sedes/{{sedeId}}"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nombre": "Sede Sur Actualizada",
+        "ciudad": "Cali",
+        "direccion": "Carrera 45 # 120-31",
+        "telefono": "6015551235",
+        "correo": "norte.actualizada@mascotas.com",
+        "horarioAtencion": "Lunes a Viernes: 7:00 AM - 7:00 PM",
+        "activa": true
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/Sedes/Crear Sede.yml =====
+info:
+  name: Crear Sede
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/sedes"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nombre": "Sede Norte",
+        "ciudad": "Bogotá",
+        "direccion": "Carrera 45 # 120-30",
+        "telefono": "6015551234",
+        "correo": "norte@mascotas.com",
+        "horarioAtencion": "Lunes a Sábado: 8:00 AM - 6:00 PM",
+        "activa": true
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/Sedes/Eliminar Sede.yml =====
+info:
+  name: Eliminar Sede
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/sedes/{{sedeId}}"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/Sedes/Listar Sedes.yml =====
+info:
+  name: Listar Sedes
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/sedes?pagina=1&limite=10&activa=true"
+  params:
+    - name: pagina
+      value: "1"
+      type: query
+    - name: limite
+      value: "10"
+      type: query
+    - name: activa
+      value: "true"
+      type: query
+    - name: ciudad
+      value: ""
+      type: query
+    - name: busqueda
+      value: ""
+      type: query
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/Sedes/Obtener Sede por ID.yml =====
+info:
+  name: Obtener Sede por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/sedes/{{sedeId}}"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/services/Actualizar servicio.yml =====
+info:
+  name: Actualizar servicio
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/servicios/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: 6b008bce079f637ba3f69861
+      type: path
+  body:
+    type: json
+    data: |-
+      {
+        "precio": 55000,
+        "duracionMinutos": 45,
+        "categoria": "CONSULTA",
+        "estado": "Activo"
+      }
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/services/Crear servicio.yml =====
+info:
+  name: Crear servicio
+  type: http
+  seq: 2
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/servicios"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |-
+      {
+        "nombre": "Consulta General Veterinaria",
+        "descripcion": "Valoración médica clínica y diagnóstico preventivo para mascotas",
+        "categoria": "CONSULTA",
+        "precio": 50000,
+        "duracionMinutos": 30,
+        "requiereAyuno": false,
+        "indicacionesPrevias": "Presentar carné de vacunación y mascota con collar o guacal",
+        "estado": "Activo"
+      }
+  auth: inherit
+
+runtime:
+  variables:
+    - name: baseUrl
+      value: http://localhost:3000
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/services/Eliminar servicio.yml =====
+info:
+  name: Eliminar servicio
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/servicios/:id"
+  headers:
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: 6b008bce079f637ba3f69861
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/services/folder.yml =====
+info:
+  name: servicios
+  type: folder
+  seq: 6
+
+request:
+  auth: inherit
+
+===== bruno/services/Listar todos los servicios.yml =====
+info:
+  name: Listar todos los servicios
+  type: http
+  seq: 1
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/servicios?estado=todos&pagina=1&limite=10"
+  params:
+    - name: estado
+      value: todos
+      type: query
+    - name: pagina
+      value: "1"
+      type: query
+    - name: limite
+      value: "10"
+      type: query
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/services/Obtener un servicio por ID.yml =====
+info:
+  name: Obtener un servicio por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/servicios/:id"
+  params:
+    - name: id
+      value: 6b008bce079f637ba3f69861
+      type: path
+  auth: inherit
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: false
+
+===== bruno/usuarios/Actualizar Usuario.yml =====
+info:
+  name: Actualizar Usuario
+  type: http
+  seq: 4
+
+http:
+  method: PATCH
+  url: "{{baseUrl}}/api/usuarios/:id"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{usuarioId}}"
+      type: path
+  body:
+    type: json
+    data: |
+      {
+        "nombres": "Carlos Alberto",
+        "apellidos": "Martínez Actualizado",
+        "telefono": "3109876543",
+        "direccion": "Avenida Siempre Viva 742, Bogotá",
+        "cargo": "Especialista Veterinario Senior",
+        "especialidades": ["Cirugía General", "Traumatología"],
+        "activo": true
+      }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/usuarios/Crear Usuario.yml =====
+info:
+  name: Crear Usuario
+  type: http
+  seq: 1
+
+http:
+  method: POST
+  url: "{{baseUrl}}/api/usuarios"
+  headers:
+    - name: Content-Type
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  body:
+    type: json
+    data: |
+      {
+        "nombres": "Carlos Alberto",
+        "apellidos": "Martínez Silva",
+        "tipoDocumento": "CC",
+        "documento": "1020304050",
+        "correo": "carlos.martinez@zoolo.mx",
+        "telefono": "3001234567",
+        "password": "Password123*",
+        "rol": "VETERINARIO",
+        "cargo": "Médico Veterinario Especialista",
+        "tarjetaProfesional": "TP-88776-VET",
+        "especialidades": [
+          "Cirugía General",
+          "Medicina Interna Canina"
+        ],
+        "sedes": [],
+        "servicios": [],
+        "activo": true
+      }
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/usuarios/Eliminar Usuario.yml =====
+info:
+  name: Eliminar Usuario
+  type: http
+  seq: 5
+
+http:
+  method: DELETE
+  url: "{{baseUrl}}/api/usuarios/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{usuarioId}}"
+      type: path
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/usuarios/folder.yml =====
+info:
+  name: usuarios
+  type: folder
+  seq: 4
+
+request: {}
+
+===== bruno/usuarios/Listar Usuarios.yml =====
+info:
+  name: Listar Usuarios (Paginado y Filtro Status)
+  type: http
+  seq: 2
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/usuarios?page=2&limit=2"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: page
+      value: "2"
+      type: query
+    - name: limit
+      value: "2"
+      type: query
+    - name: status
+      value: "true"
+      type: query
+      disabled: true
+    - name: rol
+      value: RECEPCIONISTA
+      type: query
+      disabled: true
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
+===== bruno/usuarios/Obtener Usuario por ID.yml =====
+info:
+  name: Obtener Usuario por ID
+  type: http
+  seq: 3
+
+http:
+  method: GET
+  url: "{{baseUrl}}/api/usuarios/:id"
+  headers:
+    - name: Accept
+      value: application/json
+    - name: X-Token
+      value: "{{token}}"
+  params:
+    - name: id
+      value: "{{usuarioId}}"
+      type: path
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true
+
