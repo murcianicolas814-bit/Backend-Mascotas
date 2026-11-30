@@ -15,11 +15,11 @@ http:
     type: json
     data: |-
       {
-        "nombre": "Sede Sur Actualizada",
-        "ciudad": "Cali",
-        "direccion": "Carrera 45 # 120-31",
-        "telefono": "6015551235",
-        "correo": "norte.actualizada@mascotas.com",
+        "nombre": "Sede Norte Actualizada",
+        "ciudad": "Bogota",
+        "direccion": "Carrera 47 # 120-30",
+        "telefono": "60155512452",
+        "correo": "nortee.actualizada@mascotas.com",
         "horarioAtencion": "Lunes a Viernes: 7:00 AM - 7:00 PM",
         "activa": true
       }
