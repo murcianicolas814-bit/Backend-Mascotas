@@ -13,8 +13,8 @@ http:
     type: json
     data: |-
       {
-        "correo": "paula.gomez@correo.co",
-        "password": "Password123*"
+        "correo": "felipe102@gmail.com",
+        "password": "123456"
       }
   auth: inherit
 

@@ -45,7 +45,7 @@ app.use( express.json() );
 
 // Definiendo 1 endpoint (ruta de entrada)
 app.get('/health', (req, res) => {
-    res.json({ msg: 'Servidor de ZoloMascotas Funcionando!' });
+    res.json({ msg: 'Servidor de ZoloMascotas Funcionando!' }); 
 });
 
 // Enlazar todas las rutas de la aplicacion

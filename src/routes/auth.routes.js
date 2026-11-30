@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { createUser } from '../controllers/usuarios.controllers.js';
-import { loginUser, verifyAuthenticate } from '../controllers/auth.controllers.js';
+import {
+    loginUser,
+    requestPasswordReset,
+    resetPassword,
+    verifyAuthenticate
+} from '../controllers/auth.controllers.js';
 
 import { authMiddleware } from '../middlewares/authenticate.middleware.js';
 import { authorizationMiddleware } from '../middlewares/authorization.middleware.js';
@@ -20,7 +25,9 @@ router.post('/login', loginUser);
 // 3. Renovación de Credenciales (Token)
 router.get('/renew-token', authMiddleware, verifyAuthenticate);
 
-// 4. Recuperar contraseña
+router.post('/forgot-password', requestPasswordReset);
+router.post('/reset-password', resetPassword);
+
 // 5. Habilitar cuenta registrada publicamente
 
 
