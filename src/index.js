@@ -17,6 +17,9 @@ import authRoute from './routes/auth.routes.js';
 import sedesRuta from './routes/sedes.routes.js';
 
 import citasRuta from './routes/citas.routes.js';
+import consultasRuta from './routes/consultas.routes.js';
+import tratamientosRuta from './routes/tratamientos.routes.js';
+import pqrsRuta from './routes/pqrs.routes.js';
 
 const port = process.env.PORT || 3001;
 
@@ -61,6 +64,9 @@ app.use( '/api/auth', authRoute );
 app.use( '/api/sedes', sedesRuta );
 
 app.use( '/api/citas', citasRuta );
+app.use( '/api/consultas', consultasRuta );
+app.use( '/api/tratamientos', tratamientosRuta );
+app.use( '/api/pqrs', pqrsRuta );
 
 // Iniciar el servidor
 app.listen(port, () => {

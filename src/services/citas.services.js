@@ -133,10 +133,16 @@ const validarAnticipacionCambio = (fechaInicio, usuario) => {
 };
 
 const cargarRelacionesCita = (query) => query
-    .populate('cliente')
+    .populate({
+        path: 'cliente',
+        populate: { path: 'usuario', select: 'nombres apellidos' }
+    })
     .populate('mascota')
     .populate('servicio')
-    .populate('empleado')
+    .populate({
+        path: 'empleado',
+        populate: { path: 'usuario', select: 'nombres apellidos' }
+    })
     .populate('sede')
     .populate('creadaPor');
 
@@ -379,6 +385,10 @@ export const dbActualizarCita = async (id, datos, usuarioAutenticado) => {
         ['servicio', cita.servicio._id, datosRelacionados.servicio._id]
     ];
 
+    if (datos.estado !== undefined) {
+        cambios.push(['estado', cita.estado, datos.estado]);
+    }
+
     if (datos.observaciones !== undefined) {
         cambios.push(['observaciones', cita.observaciones, datos.observaciones]);
     }
@@ -393,6 +403,7 @@ export const dbActualizarCita = async (id, datos, usuarioAutenticado) => {
     cita.empleado = datosRelacionados.empleado._id;
     cita.sede = datosRelacionados.sede._id;
     cita.servicio = datosRelacionados.servicio._id;
+    if (datos.estado !== undefined) cita.estado = datos.estado;
     if (datos.observaciones !== undefined) cita.observaciones = datos.observaciones;
 
     await cita.save();
