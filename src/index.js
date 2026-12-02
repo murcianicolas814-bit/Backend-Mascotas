@@ -11,7 +11,7 @@ import clientesRuta from './routes/clientes.routes.js';
 import categoriasRuta from './routes/categorias.routes.js';
 import productosRuta from './routes/productos.routes.js';
 import serviciosRuta from './routes/servicios.routes.js';
-import mascotasRuta from './routes/mascota.routes.js';
+import mascotasRuta from './routes/mascotas.routes.js';
 
 import authRoute from './routes/auth.routes.js';
 import sedesRuta from './routes/sedes.routes.js';

@@ -89,6 +89,12 @@ const obtenerMascotaPorId = async (req, res) => {
             });
         }
 
+        if (!data.activa) {
+            return res.status(404).json({
+                msg: 'Mascota no encontrada'
+            });
+        }
+
         // Comprobar que el cliente sea propietario de la mascota
         if (req.userFound.rol === ROLES.CLIENTE) {
             const clienteId = req.userFound.cliente?._id;
@@ -136,6 +142,13 @@ const actualizarMascota = async (req, res) => {
             });
         }
 
+        // Comprobar que la mascota esté activa
+        if (!mascota.activa) {
+            return res.status(404).json({
+                msg: 'No se puede actualizar una mascota desactivada'
+            });
+        }
+
         // Un cliente solamente puede modificar sus propias mascotas
         if (req.userFound.rol === ROLES.CLIENTE) {
             const clienteId = req.userFound.cliente?._id;
@@ -175,23 +188,51 @@ const actualizarMascota = async (req, res) => {
 
 const eliminarMascota = async (req, res) => {
     try {
-        const id = req.params.id;
+        const { id } = req.params;
+
+        // Primero verificamos que la mascota exista
+        const mascota = await dbObtenerMascotaPorId(id);
+
+        if (!mascota) {
+            return res.status(404).json({
+                msg: 'Mascota no encontrada'
+            });
+        }
+
+        // Comprobar que el cliente sea propietario de la mascota
+        if (req.userFound.rol === ROLES.CLIENTE) {
+            const clienteId = req.userFound.cliente?._id;
+
+            if (!clienteId || String(mascota.cliente?._id) !== String(clienteId)) {
+                return res.status(404).json({
+                    msg: 'Mascota no encontrada'
+                });
+            }
+        }
+
+        // Comprobar que la mascota todavía esté activa
+        if (!mascota.activa) {
+            return res.status(400).json({
+                msg: 'La mascota ya se encuentra desactivada'
+            });
+        }
+
+        // Realizar la eliminación lógica
         const data = await dbEliminarMascota(id);
 
-        res.json({
-            msg: 'Eliminar mascota',
-            data: data
+        return res.json({
+            msg: 'Mascota desactivada con éxito',
+            data
         });
 
     } catch (error) {
-        console.error(error);
+        console.error('Error al eliminar mascota:', error);
 
-        res.json({
+        return res.status(500).json({
             msg: 'No se pudo eliminar la mascota'
         });
-        
     }
-}
+};
 
 
 export {

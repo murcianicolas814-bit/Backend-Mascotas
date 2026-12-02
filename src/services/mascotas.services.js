@@ -19,11 +19,11 @@ const dbObtenerMascotas = async (pagina = 1, limite = 10, filtros = {}) => {
 
     const query = {};
 
-    // Filtrar por estado de la mascota
-    if (filtros.activa === 'true' || filtros.activa === true) {
-        query.activa = true;
-    } else if (filtros.activa === 'false' || filtros.activa === false) {
+   // Filtrar por estado de la mascota
+    if (filtros.activa === 'false' || filtros.activa === false) {
         query.activa = false;
+    } else {
+        query.activa = true;
     }
 
     // Filtrar por cliente, cuando se proporcione su ID
@@ -65,6 +65,8 @@ const dbObtenerMascotaPorId = async (id) => {
             path: 'cliente',
             populate: { path: 'usuario' }
         });
+
+    
 };
 
 // Actualizar una mascota
@@ -79,9 +81,17 @@ const dbActualizarMascota = async (id, datosActualizar) => {
     });
 };
 
+//Eliminar una mascota
 const dbEliminarMascota = async (id) => {
-    return await Mascota.findByIdAndDelete({_id: id});
-}
+    return await Mascota.findByIdAndUpdate(
+        id,
+        { activa: false },
+        { new: true }
+    ).populate({
+        path: 'cliente',
+        populate: { path: 'usuario' }
+    });
+};
 
 
 export {
