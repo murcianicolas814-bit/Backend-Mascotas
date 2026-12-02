@@ -201,6 +201,7 @@ const resolverDatosCita = async ({ cliente, mascota, empleado, sede, servicio, f
 const validarDisponibilidadYSolapamiento = async ({
     empleado,
     sede,
+    servicio,
     fechaInicio,
     fechaFin,
     excluirCitaId
@@ -209,7 +210,8 @@ const validarDisponibilidadYSolapamiento = async ({
         empleado._id,
         sede._id,
         fechaInicio,
-        fechaFin
+        fechaFin,
+        Number(servicio.duracionMinutos)
     );
     if (resultado?.disponible !== true) {
         throw errorConflicto('El veterinario no está disponible en el horario solicitado');

@@ -574,9 +574,10 @@ dbCrearMascota({ cliente, nombre, especie, raza, sexo, pesoKg, ... }) -> Promise
 dbCrearCita({ cliente, mascota, empleado, sede, servicio, fechaInicio, fechaFin, observaciones }, creadaPorId) -> Promise<CitaDoc>
 // Valida: pertenencia de mascota al cliente, rol VETERINARIO en empleado, y coherencia de fechas.
 
-// Nicolas expone (services/disponibilidadService.js) – Felipe lo consume en Citas
-estaDisponible(empleadoId, sedeId, fechaInicio, fechaFin) -> { disponible: Boolean, motivo?: String }
-// Valida: horario laboral (RB-005), no disponibilidades, solapamiento con citas CONFIRMADAS (RB-004)
+// Disponibilidad (services/disponibilidadService.js) – Citas y el portal de Cliente
+estaDisponible(empleadoId, sedeId, fechaInicio, fechaFin, duracionMinutos) -> { disponible: Boolean, motivo?: String }
+obtenerHorariosDisponibles({ fecha, empleadoId, sedeId, servicioId, usuarioId }) -> { fecha, duracionMinutos, horarios: String[] }
+// Horario confirmado: todos los días, 08:00–18:00 America/Bogota; excluye citas PROGRAMADAS y CONFIRMADAS del veterinario y cliente.
 
 // Felipe expone (services/auditService.js) – todos lo consumen
 log({ req, tipoEvento, entidad, entidadId, accion, detalle, resultado })
