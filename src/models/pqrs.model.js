@@ -12,6 +12,12 @@ const pqrsSchema = new mongoose.Schema({
         ref: 'Usuario',
         required: true
     },
+    solicitaHistoriaClinica: { type: Boolean, default: false },
+    mascotaHistoriaClinica: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'Mascota',
+        default: null
+    },
     tipo: {
         type: String,
         enum: ['Petición', 'Queja', 'Reclamo', 'Sugerencia'],
