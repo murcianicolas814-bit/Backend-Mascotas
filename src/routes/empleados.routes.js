@@ -28,8 +28,8 @@ router.get(
     obtenerVeterinariosActivos
 );
 
-// 3. Obtener un empleado por ID (Admin, Recepcionista y Veterinario)
-router.get('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]), obtenerEmpleadoPorId);
+// 3. Obtener un empleado por ID (Admin y Recepcionista)
+router.get('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), obtenerEmpleadoPorId);
 
 // 4. Actualizar empleado (Solo Administrador)
 router.patch('/:id', authorizationMiddleware([ROLES.ADMIN]), actualizarEmpleado);

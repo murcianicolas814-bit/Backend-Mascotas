@@ -73,13 +73,13 @@ export const dbCrearConsulta = async (datos, usuarioAutenticado) => {
     if (String(idDe(cita.empleado)) !== String(veterinario._id)) {
         throw crearError('Solo puedes registrar consultas de tus citas asignadas', 403);
     }
-    if (!['PROGRAMADA', 'CONFIRMADA'].includes(cita.estado)) {
+    if (cita.estado !== 'EN_ATENCION') {
         throw crearError(`No se puede registrar una consulta para una cita en estado ${cita.estado}`, 409);
     }
 
     const fechaCambio = new Date();
     const fechaActualizada = await Cita.findOneAndUpdate(
-        { _id: cita._id, estado: { $in: ['PROGRAMADA', 'CONFIRMADA'] } },
+        { _id: cita._id, estado: 'EN_ATENCION' },
         {
             $set: { estado: 'ATENDIDA' },
             $push: {

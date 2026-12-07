@@ -12,8 +12,17 @@ import disponibilidadService from './disponibilidadService.js';
 
 const ANTICIPACION_MINIMA_CLIENTE_DIAS = 2;
 const ANTICIPACION_CANCELACION_CLIENTE_HORAS = 24;
-const ESTADOS_QUE_RESERVAN_HORARIO = ['PROGRAMADA', 'CONFIRMADA'];
-const ESTADOS_NO_EDITABLES = ['ATENDIDA', 'NO_ASISTIO', 'CANCELADA'];
+const ESTADOS_QUE_RESERVAN_HORARIO = ['PROGRAMADA', 'CONFIRMADA', 'LLEGO', 'EN_ATENCION'];
+const ESTADOS_NO_EDITABLES = ['EN_ATENCION', 'ATENDIDA', 'NO_ASISTIO', 'CANCELADA'];
+const TRANSICIONES_ESTADO_CITA = Object.freeze({
+    PROGRAMADA: ['CONFIRMADA', 'LLEGO', 'NO_ASISTIO', 'CANCELADA'],
+    CONFIRMADA: ['LLEGO', 'NO_ASISTIO', 'CANCELADA'],
+    LLEGO: ['EN_ATENCION', 'NO_ASISTIO'],
+    EN_ATENCION: ['ATENDIDA'],
+    ATENDIDA: [],
+    NO_ASISTIO: [],
+    CANCELADA: []
+});
 const MS_POR_DIA = 24 * 60 * 60 * 1000;
 
 const crearError = (code, message, status) => {
@@ -181,7 +190,7 @@ const resolverDatosCita = async ({ cliente, mascota, empleado, sede, servicio, f
 
     validarRelacionVet(servicioEncontrado, empleadoEncontrado, sedeEncontrada);
 
-    const duracionMinutos = Number(servicioEncontrado.duracionMinutos);
+    const duracionMinutos = Number(servicioEncontrado.duracionMinutos) || 30;
     if (!Number.isFinite(duracionMinutos) || duracionMinutos <= 0) {
         throw errorDeValidacion('El servicio no tiene una duración válida configurada');
     }
@@ -211,7 +220,8 @@ const validarDisponibilidadYSolapamiento = async ({
         sede._id,
         fechaInicio,
         fechaFin,
-        Number(servicio.duracionMinutos)
+        Number(servicio.duracionMinutos) || 30,
+        empleado.disponibilidad
     );
     if (resultado?.disponible !== true) {
         throw errorConflicto('El veterinario no está disponible en el horario solicitado');
@@ -354,6 +364,13 @@ export const dbActualizarCita = async (id, datos, usuarioAutenticado) => {
     if (ESTADOS_NO_EDITABLES.includes(cita.estado)) {
         throw errorConflicto(`No se puede editar una cita en estado ${cita.estado}`);
     }
+    if (
+        datos.estado !== undefined &&
+        datos.estado !== cita.estado &&
+        !TRANSICIONES_ESTADO_CITA[cita.estado]?.includes(datos.estado)
+    ) {
+        throw errorConflicto(`No se puede cambiar la cita de ${cita.estado} a ${datos.estado}`);
+    }
 
     const usuario = await obtenerUsuarioAutenticado(usuarioAutenticado);
     const nuevaFechaInicio = datos.fechaInicio !== undefined
@@ -420,6 +437,9 @@ export const dbCancelarCita = async (id, motivo, usuarioAutenticado) => {
     if (ESTADOS_NO_EDITABLES.includes(cita.estado)) {
         throw errorConflicto(`No se puede cancelar una cita en estado ${cita.estado}`);
     }
+    if (!TRANSICIONES_ESTADO_CITA[cita.estado]?.includes('CANCELADA')) {
+        throw errorConflicto(`No se puede cancelar una cita en estado ${cita.estado}`);
+    }
 
     const usuario = await obtenerUsuarioAutenticado(usuarioAutenticado);
     validarAnticipacionCambio(cita.fechaInicio, usuario);
@@ -441,4 +461,33 @@ export const dbCancelarCita = async (id, motivo, usuarioAutenticado) => {
     await cita.save();
 
     return cargarRelacionesCita(Cita.findById(cita._id));
+};
+
+export const dbCambiarEstadoCita = async (id, nuevoEstado, usuarioAutenticado) => {
+    const cita = await dbObtenerCitaPorId(id, usuarioAutenticado);
+    if (!TRANSICIONES_ESTADO_CITA[cita.estado]?.includes(nuevoEstado)) {
+        throw errorConflicto(`No se puede cambiar la cita de ${cita.estado} a ${nuevoEstado}`);
+    }
+    if (nuevoEstado === 'NO_ASISTIO' && cita.fechaInicio.getTime() > Date.now()) {
+        throw errorConflicto('Solo se puede registrar una inasistencia después de la hora de la cita');
+    }
+
+    const cambio = {
+        fecha: new Date(),
+        usuario: usuarioAutenticado._id,
+        campo: 'estado',
+        valorAnterior: cita.estado,
+        valorNuevo: nuevoEstado,
+        motivo: 'Cambio de estado desde el panel'
+    };
+    const actualizada = await Cita.findOneAndUpdate(
+        { _id: cita._id, estado: cita.estado },
+        { $set: { estado: nuevoEstado }, $push: { historialCambios: cambio } },
+        { new: true, runValidators: true }
+    );
+    if (!actualizada) {
+        throw errorConflicto('La cita cambió de estado y debe actualizarse antes de continuar');
+    }
+
+    return cargarRelacionesCita(Cita.findById(actualizada._id));
 };

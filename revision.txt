@@ -779,7 +779,7 @@ const obtenerEmpleadoPorId = async (req, res) => {
 
         if (!data) {
             return res.status(404).json({ msg: 'Empleado no encontrado' });
-        }
+        }   
 
         res.json({
             msg: 'Empleado obtenido con éxito',

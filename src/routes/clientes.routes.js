@@ -18,11 +18,11 @@ router.use(authMiddleware);
 // 1. Crear nuevo cliente (Admin y Recepcionista)
 router.post('/', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), crearCliente);
 
-// 2. Listar clientes con paginación y filtros (Admin, Recepcionista y Veterinario)
-router.get('/', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]), obtenerClientes);
+// 2. Listar clientes con paginación y filtros (Admin y Recepcionista)
+router.get('/', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), obtenerClientes);
 
-// 3. Obtener cliente por ID (Admin, Recepcionista y Veterinario)
-router.get('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]), obtenerClientePorId);
+// 3. Obtener cliente por ID (Admin y Recepcionista)
+router.get('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), obtenerClientePorId);
 
 // 4. Actualizar cliente (Admin y Recepcionista)
 router.patch('/:id', authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA]), actualizarCliente);

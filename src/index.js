@@ -21,6 +21,8 @@ import consultasRuta from './routes/consultas.routes.js';
 import tratamientosRuta from './routes/tratamientos.routes.js';
 import pqrsRuta from './routes/pqrs.routes.js';
 import disponibilidadRuta from './routes/disponibilidad.routes.js';
+import atencionesInternasRuta from './routes/atencionesInternas.routes.js';
+import pagosRuta from './routes/pagos.routes.js';
 
 const port = process.env.PORT || 3001;
 
@@ -69,6 +71,8 @@ app.use( '/api/disponibilidad', disponibilidadRuta );
 app.use( '/api/consultas', consultasRuta );
 app.use( '/api/tratamientos', tratamientosRuta );
 app.use( '/api/pqrs', pqrsRuta );
+app.use( '/api/atenciones-internas', atencionesInternasRuta );
+app.use( '/api/pagos', pagosRuta );
 
 // Iniciar el servidor
 app.listen(port, () => {

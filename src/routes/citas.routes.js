@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
     actualizarCita,
     cancelarCita,
+    cambiarEstadoCita,
     crearCita,
     obtenerCitaPorId,
     obtenerCitas
@@ -45,6 +46,12 @@ router.put(
     authMiddleware,
     authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.CLIENTE]),
     actualizarCita
+);
+router.patch(
+    '/:id/estado',
+    authMiddleware,
+    authorizationMiddleware([ROLES.ADMIN, ROLES.RECEPCIONISTA, ROLES.VETERINARIO]),
+    cambiarEstadoCita
 );
 router.patch(
     '/:id/cancelar',

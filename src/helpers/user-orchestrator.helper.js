@@ -248,8 +248,24 @@ export const resolverPerfilVeterinario = async (identificador) => {
 
     // 2. Intentar buscar como ID de Usuario
     const usuario = await Usuario.findById(identificador);
-    if (usuario && usuario.empleado) {
-        empleado = await Empleado.findById(usuario.empleado).populate(['usuario', 'sedes', 'servicios']);
+    if (usuario) {
+        if (usuario.rol !== ROLES.VETERINARIO) {
+            throw new Error(`El usuario ${usuario.correo} no tiene el rol de VETERINARIO`);
+        }
+
+        empleado = await Empleado.findOne({ usuario: usuario._id }).populate(['usuario', 'sedes', 'servicios']);
+        if (!empleado) {
+            empleado = await Empleado.create({
+                usuario: usuario._id,
+                roles: [ROLES.VETERINARIO],
+                cargo: 'Médico Veterinario',
+                tarjetaProfesional: 'PENDIENTE',
+                activo: usuario.activo
+            });
+            await Usuario.findByIdAndUpdate(usuario._id, { empleado: empleado._id });
+            empleado = await Empleado.findById(empleado._id).populate(['usuario', 'sedes', 'servicios']);
+        }
+
         if (empleado) {
             const esVeterinario = empleado.roles && empleado.roles.includes(ROLES.VETERINARIO);
             if (!esVeterinario) {
@@ -259,5 +275,8 @@ export const resolverPerfilVeterinario = async (identificador) => {
         }
     }
 
-    throw new Error(`No se encontró un perfil de veterinario para el ID: ${identificador}`);
+    throw new Error(
+        `No se encontró un perfil de veterinario vinculado al usuario ${identificador}. ` +
+        'Debe existir un empleado asociado a esta cuenta con el rol VETERINARIO.'
+    );
 };
