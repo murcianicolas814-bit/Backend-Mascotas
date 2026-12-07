@@ -50,6 +50,10 @@ const empleadoSchema = new mongoose.Schema({
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Servicio'
   }],
+  disponibilidad: {
+    type: mongoose.Schema.Types.Mixed,
+    default: null
+  },
 
   // --- Datos específicos para RECEPCIONISTA ---
   turno: {

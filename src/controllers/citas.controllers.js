@@ -3,6 +3,7 @@ import { ESTADOS_CITA, ROLES } from '../config/constant-roles.js';
 import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
 import {
     dbActualizarCita,
+    dbCambiarEstadoCita,
     dbCancelarCita,
     dbCrearCita,
     dbObtenerCitaPorId,
@@ -196,6 +197,25 @@ export const cancelarCita = async (req, res) => {
         const data = await dbCancelarCita(
             req.params.id,
             req.body.motivoCancelacion,
+            req.userFound
+        );
+        return res.status(200).json({ ok: true, data });
+    } catch (error) {
+        return procesarError(error, res);
+    }
+};
+
+export const cambiarEstadoCita = async (req, res) => {
+    try {
+        validarId(req.params.id, 'id');
+        validarObjetoBody(req.body, ['estado']);
+        if (!ESTADOS_CITA.includes(req.body.estado)) {
+            throw crearErrorValidacion('estado no es válido');
+        }
+
+        const data = await dbCambiarEstadoCita(
+            req.params.id,
+            req.body.estado,
             req.userFound
         );
         return res.status(200).json({ ok: true, data });

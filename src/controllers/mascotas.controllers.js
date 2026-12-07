@@ -1,5 +1,8 @@
 import { dbCrearMascota, dbObtenerMascotas, dbObtenerMascotaPorId, dbActualizarMascota, dbEliminarMascota } from '../services/mascotas.services.js';
 import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+import Cita from '../models/cita.model.js';
+import AtencionInterna from '../models/atencion-interna.model.js';
+import { resolverPerfilVeterinario } from '../helpers/user-orchestrator.helper.js';
 import { ROLES } from '../config/constant-roles.js';
 
 
@@ -47,6 +50,17 @@ const obtenerMascotas = async (req, res) => {
         const { pagina = 1, limite = 10, activa, especie, cliente } = req.query;
 
         const filtros = { activa, especie, cliente };
+        if (req.userFound.rol === ROLES.VETERINARIO) {
+            const veterinario = await resolverPerfilVeterinario(req.userFound._id);
+            if (!veterinario.activo || !veterinario.usuario?.activo) {
+                return res.status(403).json({ msg: 'El perfil veterinario está inactivo' });
+            }
+            const [mascotasCitas, mascotasAtenciones] = await Promise.all([
+                Cita.distinct('mascota', { empleado: veterinario._id }),
+                AtencionInterna.distinct('mascota', { veterinario: veterinario._id })
+            ]);
+            filtros.ids = [...new Set([...mascotasCitas, ...mascotasAtenciones].map(String))];
+        }
 
         // El cliente solamente puede consultar sus propias mascotas
         if (req.userFound.rol === ROLES.CLIENTE) {
@@ -87,6 +101,17 @@ const obtenerMascotaPorId = async (req, res) => {
             return res.status(404).json({
                 msg: 'Mascota no encontrada'
             });
+        }
+
+        if (req.userFound.rol === ROLES.VETERINARIO) {
+            const veterinario = await resolverPerfilVeterinario(req.userFound._id);
+            const [citaAsignada, atencionAsignada] = await Promise.all([
+                Cita.exists({ empleado: veterinario._id, mascota: data._id }),
+                AtencionInterna.exists({ veterinario: veterinario._id, mascota: data._id })
+            ]);
+            if (!veterinario.activo || !veterinario.usuario?.activo || (!citaAsignada && !atencionAsignada)) {
+                return res.status(404).json({ msg: 'Mascota no encontrada' });
+            }
         }
 
         // Comprobar que el cliente sea propietario de la mascota

@@ -6,5 +6,13 @@ export const ROLES = Object.freeze({
   CLIENTE: 'CLIENTE',
 });
 export const ROLES_LIST = Object.values(ROLES);
-export const ESTADOS_CITA = ['PROGRAMADA', 'CONFIRMADA', 'CANCELADA', 'ATENDIDA', 'NO_ASISTIO'];
+export const ESTADOS_CITA = [
+  'PROGRAMADA',
+  'CONFIRMADA',
+  'LLEGO',
+  'EN_ATENCION',
+  'ATENDIDA',
+  'NO_ASISTIO',
+  'CANCELADA'
+];
 export const CATEGORIAS_PRODUCTO = ['MEDICAMENTO', 'ALIMENTO', 'ACCESORIO', 'INSUMO'];

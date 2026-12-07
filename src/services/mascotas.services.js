@@ -35,6 +35,9 @@ const dbObtenerMascotas = async (pagina = 1, limite = 10, filtros = {}) => {
     if (filtros.especie) {
         query.especie = filtros.especie.toUpperCase();
     }
+    if (Array.isArray(filtros.ids)) {
+        query._id = { $in: filtros.ids };
+    }
 
     const [mascotas, total] = await Promise.all([
         Mascota.find(query)

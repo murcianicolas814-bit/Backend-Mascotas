@@ -7,6 +7,7 @@ import {
     dbObtenerVeterinariosActivos
 } from '../services/empleados.services.js';
 import handleMongooseError from '../helpers/handle-mongoose-error.helper.js';
+import { ROLES } from '../config/constant-roles.js';
 
 const crearEmpleado = async (req, res) => {
     try {
@@ -47,12 +48,14 @@ const obtenerEmpleados = async (req, res) => {
 const obtenerVeterinariosActivos = async (req, res) => {
     try {
         const empleados = await dbObtenerVeterinariosActivos();
+        const puedeVerCorreo = [ROLES.ADMIN, ROLES.RECEPCIONISTA].includes(req.userFound.rol);
         const veterinarios = empleados
             .filter((empleado) => empleado.usuario?.activo)
             .map((empleado) => ({
                 _id: empleado._id,
                 nombre: `${empleado.usuario.nombres} ${empleado.usuario.apellidos}`.trim(),
-                cargo: empleado.cargo
+                cargo: empleado.cargo,
+                ...(puedeVerCorreo ? { correo: empleado.usuario.correo } : {})
             }));
 
         res.json({ ok: true, data: { veterinarios } });
