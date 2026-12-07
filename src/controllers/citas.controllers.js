@@ -160,10 +160,13 @@ export const actualizarCita = async (req, res) => {
     try {
         validarId(req.params.id, 'id');
         validarObjetoBody(req.body, [
-            'fechaInicio', 'mascota', 'empleado', 'sede', 'servicio', 'observaciones', 'motivo'
+            'fechaInicio', 'mascota', 'empleado', 'sede', 'servicio', 'observaciones', 'motivo', 'estado'
         ]);
         if (Object.keys(req.body).length === 0) {
             throw crearErrorValidacion('Debe proporcionar al menos un campo para actualizar');
+        }
+        if (req.body.estado !== undefined && req.body.estado !== 'CONFIRMADA') {
+            throw crearErrorValidacion('estado solo puede cambiarse a CONFIRMADA');
         }
 
         for (const campo of ['mascota', 'empleado', 'sede', 'servicio']) {

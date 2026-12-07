@@ -4,7 +4,7 @@ variables:
     value: http://localhost:3000
     description: URL base de la API local
   - name: token
-    value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YWZkYzQ1YzMxZGUxNjg0Y2ZhNzgyYWMiLCJub21icmVzIjoiTWFyaWEgQW5kcmVhIiwiYXBlbGxpZG9zIjoiR8OzbWV6IFJ1aXoiLCJjb3JyZW8iOiJtYXJpYS5nb21lekBjb3JyZW8uY28iLCJyb2wiOiJBRE1JTklTVFJBRE9SIiwiYWN0aXZvIjp0cnVlLCJlbXBsZWFkbyI6bnVsbCwiY2xpZW50ZSI6bnVsbCwibmFtZSI6Ik1hcmlhIEFuZHJlYSBHw7NtZXogUnVpeiIsImVtYWlsIjoibWFyaWEuZ29tZXpAY29ycmVvLmNvIiwicm9sZSI6IkFETUlOSVNUUkFET1IiLCJzdGF0dXMiOnRydWUsImlhdCI6MTc5NTY2MzA0MCwiZXhwIjoxNzk1NjY2NjQwfQ.V855zKmnX7bGDBPb1iRsr0zmyQr6V3TxD-Z8ZrpXZjE
+    value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YWZkYzQ1YzMxZGUxNjg0Y2ZhNzgyYWMiLCJub21icmVzIjoiTWFyaWEgQW5kcmVhIiwiYXBlbGxpZG9zIjoiR8OzbWV6IFJ1aXoiLCJjb3JyZW8iOiJtYXJpYS5nb21lekBjb3JyZW8uY28iLCJyb2wiOiJBRE1JTklTVFJBRE9SIiwiYWN0aXZvIjp0cnVlLCJlbXBsZWFkbyI6bnVsbCwiY2xpZW50ZSI6bnVsbCwibmFtZSI6Ik1hcmlhIEFuZHJlYSBHw7NtZXogUnVpeiIsImVtYWlsIjoibWFyaWEuZ29tZXpAY29ycmVvLmNvIiwicm9sZSI6IkFETUlOSVNUUkFET1IiLCJzdGF0dXMiOnRydWUsImlhdCI6MTc5NjA1NjM4MSwiZXhwIjoxNzk2MDU5OTgxfQ.FL2Mg791zgZkfV9ymiBmLVrRrCLBsOUEfnNyof5hkLw
     description: Token obtenido al iniciar sesion
   - name: usuarioId
     value: ""
@@ -28,5 +28,5 @@ variables:
     value: ""
     description: ID de Servicio clinico
   - name: sedeId
-    value: ""
+    value: 6b07a4ce40fb35a6cb0fd6fc
     description: ID de Sede

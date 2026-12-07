@@ -17,6 +17,10 @@ import authRoute from './routes/auth.routes.js';
 import sedesRuta from './routes/sedes.routes.js';
 
 import citasRuta from './routes/citas.routes.js';
+import consultasRuta from './routes/consultas.routes.js';
+import tratamientosRuta from './routes/tratamientos.routes.js';
+import pqrsRuta from './routes/pqrs.routes.js';
+import disponibilidadRuta from './routes/disponibilidad.routes.js';
 
 const port = process.env.PORT || 3001;
 
@@ -45,7 +49,7 @@ app.use( express.json() );
 
 // Definiendo 1 endpoint (ruta de entrada)
 app.get('/health', (req, res) => {
-    res.json({ msg: 'Servidor de ZoloMascotas Funcionando!' });
+    res.json({ msg: 'Servidor de ZoloMascotas Funcionando!' }); 
 });
 
 // Enlazar todas las rutas de la aplicacion
@@ -61,6 +65,10 @@ app.use( '/api/auth', authRoute );
 app.use( '/api/sedes', sedesRuta );
 
 app.use( '/api/citas', citasRuta );
+app.use( '/api/disponibilidad', disponibilidadRuta );
+app.use( '/api/consultas', consultasRuta );
+app.use( '/api/tratamientos', tratamientosRuta );
+app.use( '/api/pqrs', pqrsRuta );
 
 // Iniciar el servidor
 app.listen(port, () => {
