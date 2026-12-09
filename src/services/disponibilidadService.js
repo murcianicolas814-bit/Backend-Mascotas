@@ -235,8 +235,8 @@ const disponibilidadService = {
             throw crearError('El servicio no tiene una duración válida configurada', 409);
         }
 
-        const inicioDia = construirFechaBogota(fecha, APERTURA_MINUTOS);
-        const finDia = construirFechaBogota(fecha, CIERRE_MINUTOS);
+        const inicioDia = construirFechaBogota(fecha, 0);
+        const finDia = new Date(inicioDia.getTime() + 24 * 60 * 60 * 1000);
         const filtroCitas = {
             estado: { $in: ESTADOS_QUE_RESERVAN_HORARIO },
             fechaInicio: { $lt: finDia },
