@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/api/empleados?rol=VETERINARIO&activo=true&pagina=1&limite=10"
+  url: "{{baseUrl}}/api/empleados?rol=VETERINARIO&activo=true&pagina=1&limite=30"
   headers:
     - name: Accept
       value: application/json
@@ -22,7 +22,7 @@ http:
       value: "1"
       type: query
     - name: limite
-      value: "10"
+      value: "30"
       type: query
   auth: inherit
 

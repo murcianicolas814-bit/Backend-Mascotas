@@ -15,15 +15,15 @@ http:
     type: json
     data: |-
       {
-        "nombres": "Andrés Diego",
-        "apellidos": "Martinez Castro",
+        "nombres": "Manuel Felipe",
+        "apellidos": "Chapa Castro",
         "tipoDocumento": "CC",
-        "documento": "1010452369",
-        "correo": "andres.martinez@zoolo.mx",
+        "documento": "1415678923",
+        "correo": "manuel.chapa@zoolo.mx",
         "telefono": "3247857890",
         "password": "Password123*",
         "roles": [
-          "Recepcionista"
+          "VETERINARIO"
         ],
         "cargo": "Médico Veterinario Cirujano",
         "tarjetaProfesional": "TP-99887-COL",

@@ -5,11 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/api/servicios/:id"
-  params:
-    - name: id
-      value: 6b008bce079f637ba3f69861
-      type: path
+  url: "{{baseUrl}}/api/servicios/6b1abd384d00b3ae4eb69531"
   auth: inherit
 
 settings:

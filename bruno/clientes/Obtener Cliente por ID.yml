@@ -5,16 +5,12 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/api/clientes/:id"
+  url: "{{baseUrl}}/api/clientes/6b1a414ad75577f5217f5caa"
   headers:
     - name: Accept
       value: application/json
     - name: X-Token
       value: "{{token}}"
-  params:
-    - name: id
-      value: "{{clienteId}}"
-      type: path
   auth: inherit
 
 settings:

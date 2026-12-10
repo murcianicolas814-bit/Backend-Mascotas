@@ -15,10 +15,10 @@ http:
     type: json
     data: |-
       {
-        "nombre": "Consulta General Veterinaria",
-        "descripcion": "Valoración médica clínica y diagnóstico preventivo para mascotas",
+        "nombre": "Clinica Veterinaria",
+        "descripcion": "Hacer un consultorio medico",
         "categoria": "CONSULTA",
-        "precio": 50000,
+        "precio": 500000,
         "duracionMinutos": 30,
         "requiereAyuno": false,
         "indicacionesPrevias": "Presentar carné de vacunación y mascota con collar o guacal",

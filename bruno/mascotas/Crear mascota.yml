@@ -6,6 +6,24 @@ info:
 http:
   method: POST
   url: http://localhost:3000/api/mascotas
+  headers:
+    - name: x-token
+      value: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YWZkYzQ1YzMxZGUxNjg0Y2ZhNzgyYWMiLCJub21icmVzIjoiTWFyaWEgQW5kcmVhIiwiYXBlbGxpZG9zIjoiR8OzbWV6IFJ1aXoiLCJjb3JyZW8iOiJtYXJpYS5nb21lekBjb3JyZW8uY28iLCJyb2wiOiJBRE1JTklTVFJBRE9SIiwiYWN0aXZvIjp0cnVlLCJlbXBsZWFkbyI6bnVsbCwiY2xpZW50ZSI6bnVsbCwibmFtZSI6Ik1hcmlhIEFuZHJlYSBHw7NtZXogUnVpeiIsImVtYWlsIjoibWFyaWEuZ29tZXpAY29ycmVvLmNvIiwicm9sZSI6IkFETUlOSVNUUkFET1IiLCJzdGF0dXMiOnRydWUsImlhdCI6MTc5NjkxNjE5OSwiZXhwIjoxNzk2OTE5Nzk5fQ.XgPosZU1pBkUR5bbduYw-qlWWt6w2yvz04wDWTxKDao
+      description: Admin
+  body:
+    type: json
+    data: |
+      {
+        "cliente": "6b05bd5defc18fa7c88125f0",
+        "nombre": "Rocky",
+        "especie": "PERRO",
+        "raza": "Labrador",
+        "sexo": "MACHO",
+        "fechaNacimiento": "2022-03-10",
+        "pesoKg": 25.5,
+        "manejoEspecial": {},
+        "activa": true
+      }
   auth: inherit
 
 settings:

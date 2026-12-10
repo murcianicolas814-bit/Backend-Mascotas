@@ -5,16 +5,12 @@ info:
 
 http:
   method: PATCH
-  url: "{{baseUrl}}/api/empleados/:id"
+  url: "{{baseUrl}}/api/empleados/6b1a3abad75577f5217f5ca8"
   headers:
     - name: Content-Type
       value: application/json
     - name: X-Token
       value: "{{token}}"
-  params:
-    - name: id
-      value: "{{empleadoId}}"
-      type: path
   body:
     type: json
     data: |-

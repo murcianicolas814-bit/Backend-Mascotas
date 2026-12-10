@@ -15,14 +15,14 @@ http:
     type: json
     data: |
       {
-        "codigo": "MED-001",
-        "nombre": "Amoxicilina 500mg Caninos/Felinos",
+        "codigo": "MED-002",
+        "nombre": "Amoxicilina 1000mg",
         "unidad": "TABLETA",
         "stockActual": 50,
         "stockMinimo": 10,
         "precioVenta": 15000,
         "estado": "Activo",
-        "categoria": "ID_CATEGORIA_AQUI"
+        "categoria": "6b198868d75577f5217f5c97"
       }
 
 settings:

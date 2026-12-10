@@ -5,16 +5,12 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/api/usuarios/:id"
+  url: "{{baseUrl}}/api/usuarios/6b198a6bd75577f5217f5ca2"
   headers:
     - name: Accept
       value: application/json
     - name: X-Token
       value: "{{token}}"
-  params:
-    - name: id
-      value: "{{usuarioId}}"
-      type: path
 
 settings:
   encodeUrl: true

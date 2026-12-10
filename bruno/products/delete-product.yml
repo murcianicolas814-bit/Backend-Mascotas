@@ -5,13 +5,16 @@ info:
 
 http:
   method: DELETE
-  url: "{{baseUrl}}/api/productos/:id"
+  url: "{{baseUrl}}/api/productos/6b198868d75577f5217f5c97"
   headers:
     - name: Accept
       value: application/json
     - name: X-Token
       value: "{{token}}"
-  params:
-    - name: id
-      value: ID_AQUI
-      type: path
+
+settings:
+  encodeUrl: true
+  timeout: 0
+  followRedirects: true
+  maxRedirects: 5
+  forwardAuthorizationHeader: true

@@ -15,11 +15,11 @@ http:
     type: json
     data: |-
       {
-        "nombres": "Laura Sofía",
-        "apellidos": "Vargas Cárdenas",
+        "nombres": "Sofia Camila ",
+        "apellidos": "Lopez Guzman ",
         "tipoDocumento": "CC",
-        "documento": "1045678912",
-        "correo": "laura.vargas@zoolo.mx",
+        "documento": "1245678912",
+        "correo": "camila.guzman@zoolo.mx",
         "telefono": "3156781234",
         "password": "Password123*",
         "roles": [

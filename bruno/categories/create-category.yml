@@ -15,7 +15,7 @@ http:
     type: json
     data: |
       {
-        "nombre": "Medicamentos Veterinarios"
+        "nombre": "Medicamentos Clinicossss"
       }
 
 settings:

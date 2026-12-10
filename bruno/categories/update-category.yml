@@ -5,21 +5,17 @@ info:
 
 http:
   method: PATCH
-  url: "{{baseUrl}}/api/categorias/:id"
+  url: "{{baseUrl}}/api/categorias/6b197ef0ef685217243e6aa2"
   headers:
     - name: Content-Type
       value: application/json
     - name: X-Token
       value: "{{token}}"
-  params:
-    - name: id
-      value: ID_AQUI
-      type: path
   body:
     type: json
     data: |
       {
-        "nombre": "Medicamentos e Insumos Actualizados"
+        "nombre": "Maria"
       }
 
 settings:

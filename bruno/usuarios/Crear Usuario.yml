@@ -15,12 +15,12 @@ http:
     type: json
     data: |
       {
-        "nombres": "Carlos Alberto",
-        "apellidos": "Martínez Silva",
+        "nombres": "Marcos",
+        "apellidos": "Silva",
         "tipoDocumento": "CC",
-        "documento": "108045677",
-        "correo": "lorena.martinez@zoolo.mx",
-        "telefono": "364478952",
+        "documento": "10457123",
+        "correo": "marcos.martinez@zoolo.mx",
+        "telefono": "364478123",
         "password": "Password123*",
         "rol": "VETERINARIO",
         "cargo": "Médico Veterinario Especialista",

@@ -15,12 +15,12 @@ http:
     type: json
     data: |-
       {
-        "nombres": "Paula Andrea",
-        "apellidos": "Gómez Ruiz",
+        "nombres": "Adriana Daphhne",
+        "apellidos": "Soto Corchuelo",
         "tipoDocumento": "CC",
-        "documento": "1056789012",
-        "correo": "paula.gomez@correo.co",
-        "telefono": "3201234567",
+        "documento": "1478596321",
+        "correo": "daphneortiz@correo.co",
+        "telefono": "3201456217",
         "password": "Password123*",
         "direccion": "Calle 45 # 23 - 10, Apto 304, Saocha",
         "consentimientoDatos": true,

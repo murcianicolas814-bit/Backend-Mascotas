@@ -5,7 +5,7 @@ info:
 
 http:
   method: GET
-  url: "{{baseUrl}}/api/usuarios?page=2&limit=2"
+  url: "{{baseUrl}}/api/usuarios?page=1&limit=15"
   headers:
     - name: Accept
       value: application/json
@@ -13,10 +13,10 @@ http:
       value: "{{token}}"
   params:
     - name: page
-      value: "2"
+      value: "1"
       type: query
     - name: limit
-      value: "2"
+      value: "15"
       type: query
     - name: status
       value: "true"

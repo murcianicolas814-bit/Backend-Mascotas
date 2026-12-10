@@ -5,16 +5,12 @@ info:
 
 http:
   method: DELETE
-  url: "{{baseUrl}}/api/categorias/:id"
+  url: "{{baseUrl}}/api/categorias/6b197ef0ef685217243e6aa2"
   headers:
     - name: Accept
       value: application/json
     - name: X-Token
       value: "{{token}}"
-  params:
-    - name: id
-      value: ID_AQUI
-      type: path
 
 settings:
   encodeUrl: true
